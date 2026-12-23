@@ -993,3 +993,8 @@ For a connected explanation of the repository tree, component responsibilities, 
 Before treating any milestone as part of the public release, check the **[Publication and Implementation Status Ledger](docs/PUBLICATION_STATUS_2026-12-23.md)**. The public `main` snapshot inspected on 23 December 2026 contains milestone reports through Stage 6F. Later work described in project development conversations is not claimed as published until the canonical local source, tests and documentation are reconciled and a matching commit is visible in this repository.
 
 This project distinguishes advisory model output, deterministic policy, approved execution, preserved evidence and independent verification. A task declaration is not necessarily an executable capability; see the task-status table and architecture guide before attempting to use an adapter.
+
+
+## Chronological development record
+
+The full dated milestone sequence, including a strict distinction between milestones included in public source and later work still awaiting source/test reconciliation, is maintained in the [MYTHIC Development Changelog](docs/CHANGELOG.md). The [Publication and Implementation Status](docs/PUBLICATION_STATUS_2026-12-23.md) records the current public commit, merged PR and CI evidence.

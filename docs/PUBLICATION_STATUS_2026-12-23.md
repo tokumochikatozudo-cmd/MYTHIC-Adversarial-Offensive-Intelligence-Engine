@@ -1,84 +1,83 @@
-# Publication and Implementation Status Ledger
+# MYTHIC Publication and Implementation Status
 
-**Recorded:** 23 December 2026  
+**Status date:** 23 December 2026  
 **Repository:** `tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine`  
 **Default branch:** `main`  
-**Inspected main commit:** `d2a11cdfcca8058b33a261bbe8d22b1d40d75697`
+**Current published main commit at this record:** `84bf1977ab51146324b7ad1a4c84a00632e300bd`  
+**Project creator and owner:** `tokumochikatozudo-cmd`
 
-**Project creator and owner:** `tokumochikatozudo-cmd` (GitHub). MYTHIC project ownership and authorship are attributed solely to the project creator; no AI assistant is credited as a creator, co-author or owner. Upstream dependencies retain their own attribution.
+MYTHIC project authorship and ownership belong solely to the project creator. No AI assistant is credited as project creator, co-author or owner. Upstream dependencies retain their own authorship, licensing and notices.
 
-This ledger prevents a common source of project misrepresentation: a milestone described in a development conversation or present in a separate local checkout is not automatically part of the public GitHub repository.
+## Current public implementation boundary
 
-## Verified public snapshot
+The public source snapshot inspected on 23 December 2026 contains the documented first-party implementation and milestone records through **Stage 6F**, plus the 22–23 December operator, launch, publication and CI integration.
 
-The public `main` tree contains first-party source, tests, architecture documentation, operator guides, milestone reports through Stage 6F, the local OpenMythos patch workflow, and CI.
+The documentation merged in PR #4 does not change the implementation boundary. The public implementation should not be described as including later local work unless its source, tests, stage report and passing validation are committed to this repository.
 
-The published README records the following development progression:
+Consult:
+- [Project report and operator manual](../README.md)
+- [Architecture snapshot](../MYTHIC_ARCHITECTURE.md)
+- [Repository map and reproduction guide](REPOSITORY_MAP.md)
+- [Chronological development record](CHANGELOG.md)
+- [Security policy](../SECURITY.md)
 
-- Stage 4C–4J: bounded intake, adaptive planning, controlled experiments, independent verification, verified learning, evidence provenance and orchestration readiness audit.
-- Stage 5A–5D: versioned task contracts, durable workflow supervision, independent completion verification and bounded adaptive runtime profiles.
-- Stage 6A–6F: supervised execution runtime, telemetry, unified CTF workflows, registered adapter dispatch, interoperability and result/evidence binding.
-- 22–23 December operator/publication integration: interactive agent, NariQ/Ollama provider selection, WSL-aware launch path, pinned submodule patch workflow, documentation and CI.
+## Verified publication record
 
-## What was verified on GitHub
-
-| Check | Observation |
+| Item | Verified state |
 |---|---|
-| Repository identity | Public repository at the URL above |
-| Default branch | `main` |
-| Main commit inspected | `d2a11cdfcca8058b33a261bbe8d22b1d40d75697` |
-| Source/report coverage | Stage reports through Stage 6F; no Stage 6H report found in the inspected main tree |
-| Workflow run | The run associated with the inspected commit completed successfully |
-| Regression job | Compile, targeted Ruff and `tests_defensive` steps all passed in that run |
-| Secret scan | Full-history Gitleaks job passed in that run |
-| Branch protection | Not confirmed: the connected GitHub integration did not grant access to the branch-protection endpoint |
-| Release / production deployment | Not established by the inspected source or CI result |
+| Public repository | Correct target repository; default branch is `main` |
+| Main commit | `84bf1977ab51146324b7ad1a4c84a00632e300bd` |
+| Documentation PR | PR #4, merged on 23 December 2026 |
+| PR merge commit | `84bf1977ab51146324b7ad1a4c84a00632e300bd` |
+| Changed documentation | `README.md`, `docs/REPOSITORY_MAP.md`, `docs/PUBLICATION_STATUS_2026-12-23.md`; this correction adds `docs/CHANGELOG.md` |
+| Regression CI on PR #4 merge commit | `MYTHIC regression tests`: completed successfully |
+| Secret scan on PR #4 merge commit | `Full-history secret scan`: completed successfully |
+| Branch protection | Not independently confirmed; connected integration could not read the branch-protection endpoint |
+| Production deployment | Not established by source review or CI |
+| Live ARTEX authorization | Not established by source review or CI |
+| Fresh live CTF validation | Not established by source review or CI |
 
-A successful workflow run is evidence about that exact commit and those checks. It is not proof of all live integrations, authorization to execute external tasks, production deployment or independent security certification.
+The two successful GitHub checks ran against the exact PR #4 merge commit. The regression job's passed steps included compilation, first-party Ruff checks and `tests_defensive`. The Gitleaks job completed a full-history scan successfully. This is CI evidence for that commit, not a certification of every workflow or external service.
 
-## Later development that must not be misrepresented
+## Later work not confirmed in the public source
 
-The project conversation history describes later work after Stage 6F, including:
+Project development conversations describe additional work after Stage 6F:
 
-- Stage 6H: generic offline static CTF artifact adapter and clarified verified-learning trust semantics, with a reported local suite result of 552 passed, 2 skipped and 102 subtests.
-- A subsequent benchmark-integrity / completion-attestation work-in-progress: binding completion reports to workflow/plan identity and deriving benchmark measures from verified telemetry instead of caller-supplied latency/error metrics.
+1. **Stage 6H — generic offline static CTF artifact handling and learning-trust clarification.** A local test result was reported as 552 passed, 2 skipped and 102 subtests. This number is a conversation-reported local result and has not been independently re-run or confirmed against the canonical source during this publication pass.
+2. **Completion-attestation and benchmark-integrity hardening.** Work was described for binding completion-verification reports to workflow/plan identity and deriving benchmark measures from verified telemetry instead of trusting caller-supplied metrics. This work was still under review; it must not be presented as complete or released.
+3. **Stage 6G.** No corresponding Stage 6G report or source milestone was identified in the inspected public repository. The numbering gap is left explicit; no missing stage is invented.
 
-These details are **conversation-history reports, not independently confirmed public-repository contents** in the inspected snapshot. The canonical local workspace `D:\MYTHIC-Workspace\MYTHIC` was not accessible through the connected workspace interface during this publication pass. The older `C:\UNLISTED mythic` checkout is not a safe substitute for that canonical workspace and was not used to overwrite GitHub.
+These items are not included in the public implementation claim. The canonical development workspace was not available through the connected filesystem interface. The only other accessible local checkout was a distinct, dirty repository with a different origin and local uncommitted/untracked changes. It was not used as the source for any GitHub replacement.
 
-Accordingly:
-- No claim is made that Stage 6H code or its report has been published by this update.
-- No claim is made that the benchmark-integrity work is complete, tested or published.
-- The current public source remains the verified baseline until the canonical workspace can be inspected and reconciled.
-- Do not copy only milestone reports into the repository as a substitute for the corresponding source, tests and validation.
+## Correction to the previous publication note
 
-## Synchronization gate before publishing later implementation
+The previous version of this status document incorrectly described PR #4 as still open and described the documentation branch as the current branch/PR. That wording has been removed.
 
-When the canonical D: workspace is available to the publication tool, reconcile in this order:
+**Correct state:** PR #4 was merged into `main` as commit `84bf1977ab51146324b7ad1a4c84a00632e300bd`. The branch reference may remain visible in GitHub's branch list, but it is a merged historical branch, not an outstanding pull request. The correction does not rewrite old commits or erase audit history.
 
-1. Confirm the exact local repository root, branch, upstream remote and commit ancestry.
-2. Capture `git status --short --branch`, `git diff --stat`, `git diff --check`, untracked paths and submodule status.
-3. Compare the canonical local tree with GitHub `main`; do not use the older C: checkout as the source of truth.
-4. Review all changed Python modules and tests, including compatibility and schema migration behavior.
-5. Confirm each report matches the implementation actually present.
-6. Exclude private runtime state, credentials, databases, model weights, challenge artifacts, reports containing live data and local-only configuration.
-7. Run compile, full regression, targeted lint, submodule patch reproduction and full-history secret scan.
-8. Create a separate implementation branch and PR. Review the complete diff and CI before merging.
-9. Update the README milestone table, architecture map, operator guide, status ledger and stage report in the same coherent change.
-10. Only then describe the later milestone as published.
+## Synchronization requirements for later implementation
 
-## Security actions
+A full implementation publication still requires the canonical development workspace and the following ordered checks:
 
-The GitHub workflow currently has read-only `contents` permission, pins third-party actions by commit SHA, verifies the Gitleaks release archive checksum, runs full-history secret scanning and runs the regression suite. Dependabot branches exist for several dependencies and must be reviewed rather than merged automatically without compatibility checks.
+1. Confirm the canonical repository root, current branch, configured remote, ancestry and clean/dirty status.
+2. Inventory tracked, modified, untracked and ignored files; inspect submodule gitlinks and submodule working trees separately.
+3. Compare the canonical source to current GitHub `main`; do not substitute an older clone with a different repository origin.
+4. Review source changes, schemas, backwards compatibility, state migrations, failure paths and security boundaries.
+5. Match every stage report and README claim to implementation and tests present in that same commit.
+6. Exclude credentials, private runtime stores, model weights, challenge flags/archives, firmware samples, live target data, logs and generated operational evidence.
+7. Run compilation, full regression, targeted lint, submodule patch reproduction and secret scanning against the exact candidate commit.
+8. Publish a dedicated implementation branch and PR. Inspect the full diff and CI before merge.
+9. Update the README milestone chronology, architecture map, operator instructions and changelog as part of the same coherent publication.
+10. After merge, verify the new default-branch SHA and relevant GitHub check runs.
 
-The repository security baseline recommends a ruleset for `main`, required PR checks, no force-push/deletion, conversation resolution, private vulnerability reporting, and 2FA/passkeys. Branch-protection status was not readable through the current integration, so these are recommendations, not confirmed settings.
+## Security and project-governance observations
 
-No root `LICENSE` was found in the repository root during inspection. Public availability does not imply that first-party MYTHIC code is permissively licensed. Third-party submodules retain their own license obligations.
+- CI currently grants read-only repository contents permissions, pins GitHub Actions by full commit SHA, verifies the downloaded Gitleaks archive checksum, runs full-history secret scanning and executes the first-party regression suite.
+- Dependabot branches exist for NumPy, PyTorch and Transformers updates. Treat them as proposals; compatibility and CI must be reviewed before merging.
+- The repository security baseline recommends a protected `main` ruleset, required PR checks, blocked force-push/deletion, conversation resolution, private vulnerability reporting and strong account authentication. Branch protection could not be confirmed through the connected integration.
+- No root `LICENSE` was present in the inspected repository tree. Public visibility does not grant a blanket permissive license to first-party MYTHIC code. Third-party components keep their own licenses and notices.
+- Credentials exposed in chat, source, logs or terminal history should be rotated. Use an OS-backed credential manager for local service credentials; never commit them or embed them in examples.
 
-## Publication decision for this update
+## Scope of this correction
 
-This documentation update is intentionally limited to:
-- a repository topology and architecture navigation guide;
-- an explicit publication-status ledger;
-- README links to those documents.
-
-It does not replace or rewrite implementation modules, submodule pins, task contracts, test suites or runtime data. The current branch/PR is a documentation-only change intended to make the public snapshot easier to understand without implying that unsynchronized local work has already shipped.
+This update corrects the chronology and publication metadata, records the actual PR #4 merge and CI outcome, and removes stale statements from the current document. It does **not** claim that Stage 6H or the unfinished benchmark work has been synchronized or released. Historical commits and valid stage reports are retained for traceability; only demonstrably stale current-document wording is replaced.
