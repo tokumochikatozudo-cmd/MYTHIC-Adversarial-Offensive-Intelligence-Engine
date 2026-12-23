@@ -3,7 +3,8 @@
 **Status date:** 23 December 2026  
 **Repository:** `tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine`  
 **Default branch:** `main`  
-**Current published main commit at this record:** `84bf1977ab51146324b7ad1a4c84a00632e300bd`  
+**Main base commit immediately before the chronology correction:** `84bf1977ab51146324b7ad1a4c84a00632e300bd`  
+**Chronology correction:** PR #5, merged on 23 December 2026 as `51fd0ab7519105da55bf5964d7e662d85cf8789b`  
 **Project creator and owner:** `tokumochikatozudo-cmd`
 
 MYTHIC project authorship and ownership belong solely to the project creator. No AI assistant is credited as project creator, co-author or owner. Upstream dependencies retain their own authorship, licensing and notices.
@@ -12,7 +13,7 @@ MYTHIC project authorship and ownership belong solely to the project creator. No
 
 The public source snapshot inspected on 23 December 2026 contains the documented first-party implementation and milestone records through **Stage 6F**, plus the 22–23 December operator, launch, publication and CI integration.
 
-The documentation merged in PR #4 does not change the implementation boundary. The public implementation should not be described as including later local work unless its source, tests, stage report and passing validation are committed to this repository.
+The documentation merged in PRs #4 and #5 does not change the implementation boundary. PR #4 introduced the repository map and initial status ledger; PR #5 corrected its stale publication wording and added the linked chronological changelog. The public implementation should not be described as including later local work unless its source, tests, stage report and passing validation are committed to this repository.
 
 Consult:
 - [Project report and operator manual](../README.md)
@@ -27,17 +28,22 @@ Consult:
 |---|---|
 | Public repository | Correct target repository; default branch is `main` |
 | Main commit | `84bf1977ab51146324b7ad1a4c84a00632e300bd` |
-| Documentation PR | PR #4, merged on 23 December 2026 |
-| PR merge commit | `84bf1977ab51146324b7ad1a4c84a00632e300bd` |
+| Repository map and attribution PR | PR #4, merged on 23 December 2026 |
+| Chronology correction PR | PR #5, merged on 23 December 2026 |
+| PR #4 merge commit | `84bf1977ab51146324b7ad1a4c84a00632e300bd` |
+| PR #5 merge commit | `51fd0ab7519105da55bf5964d7e662d85cf8789b` |
 | Changed documentation | `README.md`, `docs/REPOSITORY_MAP.md`, `docs/PUBLICATION_STATUS_2026-12-23.md`; this correction adds `docs/CHANGELOG.md` |
-| Regression CI on PR #4 merge commit | `MYTHIC regression tests`: completed successfully |
+| PR #4 regression CI | `MYTHIC regression tests`: completed successfully on the PR #4 merge commit |
+| PR #4 secret scan | `Full-history secret scan`: completed successfully on the PR #4 merge commit |
+| PR #5 regression CI | `MYTHIC regression tests`: completed successfully on PR #5 head commit `358f886e4dab84c748a734d19874cad7292f0de1` before squash merge |
+| PR #5 secret scan | `Full-history secret scan`: completed successfully on PR #5 head commit `358f886e4dab84c748a734d19874cad7292f0de1` before squash merge |
 | Secret scan on PR #4 merge commit | `Full-history secret scan`: completed successfully |
 | Branch protection | Not independently confirmed; connected integration could not read the branch-protection endpoint |
 | Production deployment | Not established by source review or CI |
 | Live ARTEX authorization | Not established by source review or CI |
 | Fresh live CTF validation | Not established by source review or CI |
 
-The two successful GitHub checks ran against the exact PR #4 merge commit. The regression job's passed steps included compilation, first-party Ruff checks and `tests_defensive`. The Gitleaks job completed a full-history scan successfully. This is CI evidence for that commit, not a certification of every workflow or external service.
+The PR #4 merge commit passed its regression and full-history secret-scan checks. PR #5's head commit also passed both checks before squash merge. The regression job's passed steps included compilation, first-party Ruff checks and `tests_defensive`; the Gitleaks job completed a full-history scan. These are CI results for the stated commits, not certification of every workflow or external service.
 
 ## Later work not confirmed in the public source
 

@@ -113,6 +113,7 @@ Submodule URLs and pins are in `.gitmodules` and the Git tree. Submodules are no
 | `dependabot/pip/torch-2.16.0` | Automated dependency-update branch; review compatibility, especially model/runtime constraints, before merge. |
 | `dependabot/pip/transformers-5.27.1` | Automated dependency-update branch; review compatibility and CI before merge. |
 | `docs/repository-map-publication-clarity` | Merged historical branch for PR #4; its changes are included in `main`. Do not treat it as an outstanding review branch. |
+| `docs/chronology-publication-record-correction` | Merged historical branch for PR #5; its changes are included in `main`. |
 
 Do not treat a branch name as proof that it is current or safe to merge. Inspect its base, commit diff, submodule gitlinks and CI result. Avoid force-pushing `main`; use a reviewable PR and retain branch history.
 

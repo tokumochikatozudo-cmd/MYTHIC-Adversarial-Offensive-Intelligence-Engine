@@ -30,7 +30,8 @@ Dates below are day-level chronology based on the dated milestone records and re
 | 21 Dec 2026 | [Stage 6E — Universal Interoperability](../STAGE_6E_UNIVERSAL_INTEROPERABILITY_REPORT.md) | Strengthened exact-instance binding, typed artifact handoffs, workflow-scoped telemetry and model-outage behavior. | Published |
 | 21 Dec 2026 | [Stage 6F — Result Binding and Validation Truth](../STAGE_6F_RESULT_BINDING_AND_VALIDATION_TRUTH_REPORT.md) | Bound preserved results to the exact outer workflow, run, endpoint and execution receipt; corrected overstated live-validation metadata. | Published |
 | 22–23 Dec 2026 | Operator and publication integration | Interactive agent, NariQ/Ollama provider selection, WSL-aware startup, reproducible OpenMythos patch application, consolidated project documentation, read-only CI permissions and full-history secret scanning. | Published |
-| 23 Dec 2026 | Documentation and attribution correction | Added repository map and publication ledger; recorded sole MYTHIC project ownership; corrected stale PR status after PR #4 merged into `main`. | Published |
+| 23 Dec 2026 | Repository map and sole project attribution (PR #4) | Added repository map and initial publication ledger; recorded sole MYTHIC project ownership. | Published |
+| 23 Dec 2026 | Chronology and publication correction (PR #5) | Added linked changelog; corrected the stale PR #4 status; recorded exact merge and CI outcomes. | Published |
 
 ## Reported later work — not yet verified in public source
 
