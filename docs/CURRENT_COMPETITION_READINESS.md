@@ -41,8 +41,9 @@ OpenMythos-specific local changes are stored in `patches/openmythos-local.patch`
 
 <!-- Update this section only from the latest recorded run. -->
 
-- Full MYTHIC regression suite: **517 passed, 2 skipped, 102 subtests passed** (63.84 seconds).
+- Full MYTHIC regression suite: **518 passed, 2 skipped, 102 subtests passed** (72.07 seconds).
 - Focused interactive-agent/provider tests: 35 passed.
+- Crypto Blessed workflow module: 11 passed, including OS-specific interpreter-path setup.
 - Focused ARTEX adapter integration tests: 50 passed, 61 subtests passed.
 - Patched OpenMythos suite: 76 passed.
 - Targeted first-party Ruff: passed.
@@ -52,7 +53,7 @@ OpenMythos-specific local changes are stored in `patches/openmythos-local.patch`
 - Automatic-provider cache transport-identity regression: passed.
 - Full-history Gitleaks scan of the clean publication commit: passed with zero findings.
 - Recursive clean-checkout verification: all three pinned submodule commits initialized successfully.
-- GitHub Actions: workflow definitions and local equivalents validated; a GitHub-hosted run is still pending repository creation.
+- GitHub Actions: initial hosted run passed secret scanning, checkout, patch, dependency, compile and lint steps; the regression job exposed a Windows-only virtualenv path assumption. The POSIX path and test setup are fixed locally; a follow-up hosted run is pending.
 
 ## Publication position
 

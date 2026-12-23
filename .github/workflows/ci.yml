@@ -85,6 +85,7 @@ jobs:
           mythic_brain/workflow_runtime.py
           mythic_brain/workflow_supervisor.py
           mythic_brain/ollama_client.py
+          mythic_brain/ctf_crypto_blessed.py
           tests_defensive/test_ctf_router_web_firmware.py
           tests_defensive/test_ctf_router_web_workflow.py
           tests_defensive/test_adapter_dispatch.py
@@ -92,6 +93,7 @@ jobs:
           tests_defensive/test_artex_sync.py
           tests_defensive/test_defensive_pipeline.py
           tests_defensive/test_mythic_brain.py
+          tests_defensive/test_ctf_crypto_blessed.py
 
       - name: Run MYTHIC regression suite
         run: python -m pytest tests_defensive -q

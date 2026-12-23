@@ -20,6 +20,13 @@ TEST_PORT = 49152
 
 def _bind_test_runtime(monkeypatch, tmp_path: Path, *, execution: dict | None):
     monkeypatch.setattr(ctf, "_root", lambda: tmp_path / "ctf")
+    local_app_data = tmp_path / "local-app-data"
+    runtime_python = ctf._solver_python(
+        local_app_data / "MYTHIC" / "ctf-runtime"
+    )
+    runtime_python.parent.mkdir(parents=True)
+    runtime_python.write_bytes(b"isolated test interpreter placeholder\n")
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app_data))
     monkeypatch.setattr(
         ctf,
         "_intake_artifacts",
@@ -96,6 +103,15 @@ def _success_result() -> dict:
         ],
         "server_result_sha256": "a" * 64,
     }
+
+
+def test_solver_interpreter_path_matches_host_virtualenv_layout(tmp_path):
+    expected = (
+        Path(".venv") / "Scripts" / "python.exe"
+        if ctf.os.name == "nt"
+        else Path(".venv") / "bin" / "python"
+    )
+    assert ctf._solver_python(tmp_path) == tmp_path / expected
 
 
 def test_explicit_confirmation_is_required():

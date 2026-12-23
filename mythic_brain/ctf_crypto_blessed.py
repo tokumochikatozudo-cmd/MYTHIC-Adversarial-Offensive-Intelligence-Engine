@@ -14,8 +14,9 @@ import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from mythic_paths import private_data_root
 from typing import Any
+
+from mythic_paths import private_data_root
 
 from .ctf_instance import CTFInstanceError, validate_ctf_endpoint
 from .execution_telemetry import (
@@ -49,6 +50,16 @@ def _validate_endpoint(host: str, port: int) -> tuple[str, int]:
 def _root() -> Path:
     base = private_data_root()
     return base / "ctf" / CHALLENGE_ID
+
+
+def _solver_python(runtime_root: Path) -> Path:
+    """Resolve the isolated CTF venv interpreter on Windows and POSIX hosts."""
+    interpreter = (
+        Path("Scripts") / "python.exe"
+        if os.name == "nt"
+        else Path("bin") / "python"
+    )
+    return runtime_root / ".venv" / interpreter
 
 
 def _canonical(value: Any) -> bytes:
@@ -267,7 +278,7 @@ def run_crypto_blessed(
         / "MYTHIC"
         / "ctf-runtime"
     )
-    runtime_python = runtime_root / ".venv" / "Scripts" / "python.exe"
+    runtime_python = _solver_python(runtime_root)
     solver = (
         Path(__file__).resolve().parents[1] / "scripts" / "ctf_crypto_blessed_solver.py"
     )

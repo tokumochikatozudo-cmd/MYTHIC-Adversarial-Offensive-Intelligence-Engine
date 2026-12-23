@@ -80,7 +80,7 @@ Other registry entries have deliberately different implementation states. `local
 
 The local AI path automatically prefers a live NariQ-compatible endpoint and falls back to an already-installed Ollama model. At the latest validated snapshot, the dedicated NariQ endpoint was offline; Ollama's `qwen3.5:2b` model completed a real local inference test, including a natural-language request through the WSL agent console. ARTEX health and readiness were observed as healthy and ready, although that does not establish authorization for every write operation or prove a live task workflow.
 
-The final clean-publication MYTHIC regression run recorded **517 passed, 2 skipped and 102 subtests passed** in 63.84 seconds. The patched OpenMythos submodule suite recorded **76 passed**, and the focused local-provider test module recorded **35 passed**. The automatic-provider cache also has a regression test proving that a changed transport callable invalidates the prior selection. These results establish local regression evidence for the tested source snapshot; they do not prove universal security coverage or live validation of every external adapter.
+The final clean-publication MYTHIC regression run recorded **518 passed, 2 skipped and 102 subtests passed** in 72.07 seconds. The patched OpenMythos submodule suite recorded **76 passed**, the focused local-provider test module recorded **35 passed**, and the Crypto Blessed workflow module recorded **11 passed**. Regression coverage now checks both transport-cache invalidation and Windows/POSIX isolated-interpreter path selection. These results establish local regression evidence for the tested source snapshot; they do not prove universal security coverage or live validation of every external adapter.
 
 # 3. Project background and motivation
 
@@ -831,10 +831,11 @@ The report sequence preserved in the current source tree begins with the infrast
 
 | Check | Latest recorded result |
 |---|---:|
-| Full MYTHIC regression suite | **517 passed, 2 skipped** |
+| Full MYTHIC regression suite | **518 passed, 2 skipped** |
 | Subtests | **102 passed** |
-| Pytest collection | 519 tests collected |
+| Pytest collection | 520 tests collected |
 | Focused agent/provider suite | 35 passed |
+| Crypto Blessed workflow module | 11 passed |
 | Focused ARTEX adapter integration suite | 50 passed, 61 subtests passed |
 | Patched OpenMythos suite | 76 passed |
 | Targeted first-party Ruff checks | Passed |
