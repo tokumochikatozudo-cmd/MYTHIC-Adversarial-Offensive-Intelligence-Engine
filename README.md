@@ -976,3 +976,14 @@ The current repository also contains stage implementation reports, the migration
 **End of project report.**
 
 This README is maintained as the single, consolidated MYTHIC project report and operator manual. Future architecture or capability changes should update the relevant sections here so that a reviewer can understand the project from this document without reconstructing its story from disconnected README fragments.
+
+
+---
+
+## Repository navigation and publication truth
+
+For a connected explanation of the repository tree, component responsibilities, architecture flow, branch model, clean-clone procedure, submodule setup and reproducible checks, see the **[Repository Map and Reproduction Guide](docs/REPOSITORY_MAP.md)**.
+
+Before treating any milestone as part of the public release, check the **[Publication and Implementation Status Ledger](docs/PUBLICATION_STATUS_2026-12-23.md)**. The public `main` snapshot inspected on 23 December 2026 contains milestone reports through Stage 6F. Later work described in project development conversations is not claimed as published until the canonical local source, tests and documentation are reconciled and a matching commit is visible in this repository.
+
+This project distinguishes advisory model output, deterministic policy, approved execution, preserved evidence and independent verification. A task declaration is not necessarily an executable capability; see the task-status table and architecture guide before attempting to use an adapter.
