@@ -5,6 +5,8 @@
 **Default branch:** `main`  
 **Inspected main commit:** `d2a11cdfcca8058b33a261bbe8d22b1d40d75697`
 
+**Project creator and owner:** `tokumochikatozudo-cmd` (GitHub). MYTHIC project ownership and authorship are attributed solely to the project creator; no AI assistant is credited as a creator, co-author or owner. Upstream dependencies retain their own attribution.
+
 This ledger prevents a common source of project misrepresentation: a milestone described in a development conversation or present in a separate local checkout is not automatically part of the public GitHub repository.
 
 ## Verified public snapshot

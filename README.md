@@ -13,6 +13,12 @@
 
 ---
 
+## Project authorship and ownership
+
+**Project creator and owner:** `tokumochikatozudo-cmd` (GitHub).
+
+MYTHIC is this creator's project. Project identity, direction, design decisions, implementation roadmap and release ownership are attributed solely to the project creator. No AI assistant is listed as a project creator, co-author or owner. Third-party components remain separately attributed to their upstream authors and maintainers; this project-level attribution does not claim authorship of upstream dependencies.
+
 ## Document purpose and status
 
 This is the single consolidated project report and primary operator manual for MYTHIC. It is intended for technical reviewers evaluating the research architecture, engineers reproducing the environment, and operators learning the implemented system.
