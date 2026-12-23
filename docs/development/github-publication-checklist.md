@@ -64,10 +64,12 @@ After the dedicated repository is created:
 
 Recommended solo-maintainer baseline: require pull requests and successful checks, but do not require an approval count that the repository owner cannot satisfy alone.
 
+**Current configuration status:** the repository is public and deployed, but no branch ruleset was found. The connected GitHub integration cannot inspect classic branch protection or write repository security settings. The owner must apply the ruleset and security features above in GitHub Settings before enabling outside contributions.
+
 ## 7. Release discipline
 
 Do not create a release tag until the repository has passed clean-clone validation, source and history secret scanning, submodule initialization, patch application and all CI checks. A later release should identify an immutable commit and state the exact scope, environment, dependency and validation limitations.
 
 ## 8. Publication state
 
-The dedicated repository has not yet been created. The connected GitHub integration can manage files and Git objects in an existing repository but does not expose repository creation. The intended destination is `tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine`; create it empty before the first push. The historical `tokumochikatozudo-cmd/Mythic` repository remains unchanged.
+The dedicated public repository is deployed at `https://github.com/tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine`, default branch `main`, latest commit `a0a5eb002744016fc3dc0585e648d8c78ceacd05`. Both published commits identify `tokumochikatozudo-cmd` as author and committer. Hosted GitHub Actions run [#9](https://github.com/tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine/actions/runs/51296402471) passed its full-history Gitleaks and MYTHIC regression jobs. The local regression result is 518 passed, 2 skipped and 102 subtests; the hosted Linux run is 520 passed and 102 subtests. The historical `tokumochikatozudo-cmd/Mythic` repository remains unchanged. Branch protection and vulnerability-reporting configuration still require owner action; the root project license is also intentionally undecided.

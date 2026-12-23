@@ -52,11 +52,12 @@ OpenMythos-specific local changes are stored in `patches/openmythos-local.patch`
 - `git diff --check`: passed after Markdown whitespace normalization.
 - Automatic-provider cache transport-identity regression: passed.
 - Full-history Gitleaks scan of the clean publication commit: passed with zero findings.
+- GitHub Actions run [#9](https://github.com/tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine/actions/runs/51296402471): both jobs passed; Ubuntu/Python 3.12 regression **520 passed, 102 subtests passed, zero failures** (11.67 seconds).
 - Recursive clean-checkout verification: all three pinned submodule commits initialized successfully.
-- GitHub Actions: initial hosted run passed secret scanning, checkout, patch, dependency, compile and lint steps; the regression job exposed a Windows-only virtualenv path assumption. The POSIX path and test setup are fixed locally; a follow-up hosted run is pending.
+- GitHub Actions: final hosted run passed both the full-history secret scan and the clean-checkout MYTHIC regression job. The Windows/POSIX isolated solver-interpreter path is covered by regression tests.
 
 ## Publication position
 
 This is a personal AI/AGI competition and research project. No root `LICENSE` is being added; that is not a blocker to publishing a viewable GitHub repository. Without a root license, the public repository does not grant blanket reuse rights for first-party MYTHIC code. Third-party submodules retain their own upstream license terms/notices.
 
-A separate clean-history publication snapshot is prepared locally on `main`, with first-party source, a complete report, governance files, security workflows and three pinned submodule references. Its source and reachable history pass local validation and first-party secret scanning. The dedicated public repository now exists at `https://github.com/tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine`; its seed commit is attributed to the authenticated owner account as author and committer. The complete source-tree commit is being assembled. The historical `Mythic` repository remains untouched.
+The complete clean-history source snapshot is published on `main` at `https://github.com/tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine`. The latest commit is `a0a5eb002744016fc3dc0585e648d8c78ceacd05`. Both publication commits identify `tokumochikatozudo-cmd` as author and committer. The hosted Ubuntu regression and secret-scan jobs are green. The historical `Mythic` repository remains untouched. GitHub branch protection and private vulnerability reporting are still owner-side configuration tasks; no `main` ruleset was detected. No root `LICENSE` is present, so first-party reuse rights are not granted.
