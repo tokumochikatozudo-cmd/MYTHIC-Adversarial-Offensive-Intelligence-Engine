@@ -1,0 +1,13 @@
+# Normalize text files for stable diffs across Windows, WSL and Linux.
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.cff text eol=lf
+*.json text eol=lf
+*.sh text eol=lf
+*.patch text eol=lf
+*.txt text eol=lf
+*.bat text eol=crlf

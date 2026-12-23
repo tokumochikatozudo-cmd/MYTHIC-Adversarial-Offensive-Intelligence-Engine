@@ -1,0 +1,10 @@
+[submodule "OpenMythos"]
+	path = OpenMythos
+	url = https://github.com/kyegomez/OpenMythos.git
+
+[submodule "PentestGPT"]
+	path = PentestGPT
+	url = https://github.com/GreyDGL/PentestGPT.git
+[submodule "integrations/ARTEX"]
+	path = integrations/ARTEX
+	url = https://github.com/BaaRai/ARTEX.git

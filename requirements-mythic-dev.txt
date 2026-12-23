@@ -1,0 +1,5 @@
+-r requirements-mythic.txt
+
+# Versions validated by the MYTHIC regression suite on Python 3.12.
+pytest==9.2.0
+ruff==0.17.8

@@ -1,0 +1,122 @@
+diff --git a/example.py b/example.py
+index 15e2c56..c0f20e2 100644
+--- a/example.py
++++ b/example.py
+@@ -1,4 +1,11 @@
++# -*- coding: utf-8 -*-
++import sys
+ import torch
++if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
++    try:
++        sys.stdout.reconfigure(encoding='utf-8')
++    except Exception:
++        pass
+ from open_mythos.main import OpenMythos, MythosConfig
+ 
+ 
+@@ -45,6 +52,10 @@ out = model.generate(ids, max_new_tokens=8, n_loops=8)
+ print(f"[{attn_type.upper()}] Generated shape: {out.shape}")
+ 
+ A = model.recurrent.injection.get_A()
+-print(
+-    f"[{attn_type.upper()}] Spectral radius ρ(A) max: {A.max().item():.4f} (must be < 1)"
+-)
++try:
++    rho = torch.linalg.eigvals(A).abs().max().item()
++    print(f"[{attn_type.upper()}] Spectral radius rho(A): {rho:.4f}  (must be < 1 for stability)")
++except Exception:
++    print(f"[{attn_type.upper()}] Spectral radius: n/a (A is {tuple(A.shape)})")
++
++print(f"\n[{attn_type.upper()}] OpenMythos RDT is ALIVE and operational.")
+diff --git a/open_mythos/main.py b/open_mythos/main.py
+index 65b0fa8..b608ade 100644
+--- a/open_mythos/main.py
++++ b/open_mythos/main.py
+@@ -1,3 +1,4 @@
++import math
+ from dataclasses import dataclass
+ from typing import Optional
+ 
+@@ -720,9 +721,14 @@ class LTIInjection(nn.Module):
+             guaranteeing ρ(A) < 1 regardless of learned parameter values.
+         """
+         # Compute in log space to avoid 0 * inf = NaN when log_dt → -∞, log_A → +∞.
+-        # dt * A_c = -exp(log_dt) * exp(log_A) = -exp(log_dt + log_A)
+-        # Clamp keeps the product finite in float32 for any gradient step size.
+-        return torch.exp(-torch.exp((self.log_dt + self.log_A).clamp(-20, 20)))
++        # dt * A_c = -exp(log_dt) * exp(log_A) = -exp(log_dt + log_A).
++        # Bound the decay exponent to a representable, strictly positive interval:
++        # exp(-1e-4) is strictly below 1, while exp(-80) remains nonzero in fp32.
++        # This preserves the advertised 0 < A < 1 invariant even after extreme updates.
++        log_decay = (self.log_dt + self.log_A).clamp(
++            min=math.log(1e-4), max=math.log(80.0)
++        )
++        return torch.exp(-torch.exp(log_decay))
+ 
+     def forward(
+         self, h: torch.Tensor, e: torch.Tensor, transformer_out: torch.Tensor
+diff --git a/tests/test_main.py b/tests/test_main.py
+index c54c462..82232a6 100644
+--- a/tests/test_main.py
++++ b/tests/test_main.py
+@@ -261,7 +261,7 @@ class TestGQAttention:
+         self.cfg = gqa_cfg()
+         self.freqs = precompute_rope_freqs(
+             self.cfg.dim // self.cfg.n_heads, self.cfg.max_seq_len
+-        )
++        )[:T]
+         self.attn = GQAttention(self.cfg)
+ 
+     def test_output_shape(self):
+@@ -297,7 +297,7 @@ class TestMLAttention:
+         self.cfg = mla_cfg()
+         self.freqs = precompute_rope_freqs(
+             self.cfg.qk_rope_head_dim, self.cfg.max_seq_len
+-        )
++        )[:T]
+         self.attn = MLAttention(self.cfg)
+ 
+     def test_output_shape(self):
+@@ -430,21 +430,21 @@ class TestTransformerBlock:
+     def test_gqa_output_shape(self):
+         cfg = gqa_cfg()
+         block = TransformerBlock(cfg, use_moe=False)
+-        freqs = precompute_rope_freqs(cfg.dim // cfg.n_heads, cfg.max_seq_len)
++        freqs = precompute_rope_freqs(cfg.dim // cfg.n_heads, cfg.max_seq_len)[:T]
+         x = torch.randn(B, T, cfg.dim)
+         assert block(x, freqs).shape == (B, T, cfg.dim)
+ 
+     def test_mla_output_shape(self):
+         cfg = mla_cfg()
+         block = TransformerBlock(cfg, use_moe=False)
+-        freqs = precompute_rope_freqs(cfg.qk_rope_head_dim, cfg.max_seq_len)
++        freqs = precompute_rope_freqs(cfg.qk_rope_head_dim, cfg.max_seq_len)[:T]
+         x = torch.randn(B, T, cfg.dim)
+         assert block(x, freqs).shape == (B, T, cfg.dim)
+ 
+     def test_moe_block_output_shape(self):
+         cfg = gqa_cfg()
+         block = TransformerBlock(cfg, use_moe=True)
+-        freqs = precompute_rope_freqs(cfg.dim // cfg.n_heads, cfg.max_seq_len)
++        freqs = precompute_rope_freqs(cfg.dim // cfg.n_heads, cfg.max_seq_len)[:T]
+         x = torch.randn(B, T, cfg.dim)
+         assert block(x, freqs).shape == (B, T, cfg.dim)
+ 
+@@ -487,6 +487,8 @@ class TestLTIInjection:
+         opt.step()
+         A = self.inj.get_A()
+         assert A.max().item() < 1.0
++        assert A.min().item() > 0.0
++        assert torch.isfinite(A).all()
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -521,7 +523,7 @@ class TestRecurrentBlock:
+         self.block = RecurrentBlock(self.cfg)
+         self.freqs = precompute_rope_freqs(
+             self.cfg.dim // self.cfg.n_heads, self.cfg.max_seq_len
+-        )
++        )[:T]
+ 
+     def test_output_shape(self):
+         h = torch.randn(B, T, self.cfg.dim)

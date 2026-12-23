@@ -1,0 +1,48 @@
+rules:
+  - id: mythic.python.dynamic-eval
+    languages: [python]
+    severity: ERROR
+    message: Dynamic evaluation of input can execute unintended code; review the data flow and replace with a constrained parser where possible.
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: [CWE-95]
+      references: [https://cwe.mitre.org/data/definitions/95.html]
+    pattern: eval(...)
+
+  - id: mythic.python.subprocess-shell-true
+    languages: [python]
+    severity: WARNING
+    message: A subprocess call enables shell parsing; validate arguments and prefer an argument list with shell disabled.
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: [CWE-78]
+      references: [https://cwe.mitre.org/data/definitions/78.html]
+    patterns:
+      - pattern: subprocess.$FUNC(..., shell=True, ...)
+
+  - id: mythic.python.insecure-tls-verification
+    languages: [python]
+    severity: WARNING
+    message: TLS certificate verification is disabled; this can expose connections to interception.
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe: [CWE-295]
+      references: [https://cwe.mitre.org/data/definitions/295.html]
+    pattern: requests.$METHOD(..., verify=False, ...)
+
+  - id: mythic.python.unsafe-pickle-load
+    languages: [python]
+    severity: ERROR
+    message: Deserializing untrusted pickle data can execute attacker-controlled behavior; only load trusted artifacts.
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: [CWE-502]
+      references: [https://cwe.mitre.org/data/definitions/502.html]
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+

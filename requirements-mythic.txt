@@ -1,0 +1,2 @@
+# Direct runtime dependency used by MYTHIC's public vulnerability-intelligence feed.
+requests==2.34.2

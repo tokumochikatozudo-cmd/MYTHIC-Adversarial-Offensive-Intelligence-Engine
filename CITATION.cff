@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use, evaluate or reference MYTHIC, please cite the project repository."
+title: "MYTHIC: Adversarial Offensive Intelligence Engine"
+type: software
+authors:
+  - name: "tokumochikatozudo-cmd"
+repository-code: "https://github.com/tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine"
+abstract: >-
+  MYTHIC is an AI-assisted security research platform that combines advisory
+  local reasoning, deterministic policy and task contracts, bounded adapters,
+  durable workflow supervision and independent evidence verification for
+  authorized research environments.
+keywords:
+  - AI-assisted security research
+  - workflow orchestration
+  - evidence provenance
+  - authorized red-team research
+  - reproducibility

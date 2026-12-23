@@ -1,0 +1,2 @@
+# Compatibility entry point; keep development dependencies defined in one place.
+-r requirements-mythic-dev.txt
