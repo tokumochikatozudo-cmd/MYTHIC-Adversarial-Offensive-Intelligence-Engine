@@ -104,7 +104,7 @@ flowchart TD
 
 Submodule URLs and pins are in `.gitmodules` and the Git tree. Submodules are not ordinary copied source folders; they are references to specific commits in separate repositories.
 
-## Branch model observed on 23 December 2026
+## Branch inventory observed on 23 December 2026
 
 | Branch | Purpose / status |
 |---|---|
@@ -112,7 +112,7 @@ Submodule URLs and pins are in `.gitmodules` and the Git tree. Submodules are no
 | `dependabot/pip/numpy-2.5.5` | Automated dependency-update branch; review its dependency diff and CI before merge. |
 | `dependabot/pip/torch-2.16.0` | Automated dependency-update branch; review compatibility, especially model/runtime constraints, before merge. |
 | `dependabot/pip/transformers-5.27.1` | Automated dependency-update branch; review compatibility and CI before merge. |
-| `docs/repository-map-publication-clarity` | Documentation-only publication-clarity branch created for this update. |
+| `docs/repository-map-publication-clarity` | Merged historical branch for PR #4; its changes are included in `main`. Do not treat it as an outstanding review branch. |
 
 Do not treat a branch name as proof that it is current or safe to merge. Inspect its base, commit diff, submodule gitlinks and CI result. Avoid force-pushing `main`; use a reviewable PR and retain branch history.
 
@@ -200,6 +200,7 @@ The current CI workflow also performs targeted first-party Ruff checks and a ful
 
 ## Related documentation
 
+- [Chronological development changelog](CHANGELOG.md)
 - [Project report and operator manual](../README.md)
 - [Architecture snapshot](../MYTHIC_ARCHITECTURE.md)
 - [ARTEX integration](../ARTEX_INTEGRATION.md)
