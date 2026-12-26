@@ -313,6 +313,23 @@ _ABSOLUTE_FILE_REFERENCE = re.compile(
 )
 
 
+def _normalize_referenced_path(value: str) -> tuple[str, bool]:
+    """Normalize a reference without turning an absolute POSIX path relative.
+
+    ``str.lstrip("./")`` is not a prefix operation: it removes every leading
+    dot and slash character. On Linux that stripped the leading ``/`` from
+    ``/tmp/project/app.py`` before the absolute-path check, making a valid
+    preserved input look missing. Only remove complete relative ``./``
+    segments, and detect absolute paths before doing so.
+    """
+    normalized = value.replace("\\", "/").casefold()
+    absolute = bool(re.match(r"^(?:[a-z]:/|/)", normalized))
+    if not absolute:
+        while normalized.startswith("./"):
+            normalized = normalized[2:]
+    return normalized, absolute
+
+
 class IntakeError(ValueError):
     """Raised when an intake request cannot be safely represented."""
 
@@ -1903,10 +1920,11 @@ def create_intake(
         if metadata.get("manifest_metadata_truncated"):
             issues.append("dependency_manifest_metadata_truncated")
         for reference in metadata.get("referenced_manifests", []):
-            normalized_reference = reference.replace("\\", "/").lower()
-            absolute_reference = bool(re.match(r"^[a-z]:/|^/", normalized_reference))
+            normalized_reference, absolute_reference = _normalize_referenced_path(
+                reference
+            )
             if absolute_reference:
-                exists = Path(normalized_reference).name in manifest_names
+                exists = PurePosixPath(normalized_reference).name in manifest_names
             elif "/" in normalized_reference:
                 exists = normalized_reference in normalized_manifest_paths
             else:
@@ -1930,14 +1948,18 @@ def create_intake(
         )
     )
     referenced = sorted(set(referenced))
-    normalized_inventory = {path.replace("\\", "/").lower() for path in inventory_paths}
-    inventory_basenames = {Path(path).name.lower() for path in inventory_paths}
+    normalized_inventory = {
+        path.replace("\\", "/").casefold() for path in inventory_paths
+    }
+    inventory_basenames = {
+        PurePosixPath(path.replace("\\", "/")).name.casefold()
+        for path in inventory_paths
+    }
     missing_references = []
     for item in referenced:
-        normalized_reference = item.replace("\\", "/").lstrip("./").lower()
-        absolute_reference = bool(re.match(r"^[a-z]:/|^/", normalized_reference))
+        normalized_reference, absolute_reference = _normalize_referenced_path(item)
         if absolute_reference:
-            exists = Path(normalized_reference).name in inventory_basenames
+            exists = PurePosixPath(normalized_reference).name in inventory_basenames
         elif "/" in normalized_reference:
             exists = normalized_reference in normalized_inventory
         else:

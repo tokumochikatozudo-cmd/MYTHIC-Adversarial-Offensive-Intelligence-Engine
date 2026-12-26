@@ -177,6 +177,45 @@ def test_absolute_local_path_in_instructions_is_not_misread_as_missing_reference
     assert record["inventory"]["missing_referenced_files"] == []
 
 
+def test_windows_absolute_path_in_instructions_matches_preserved_input(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "challenge.py"
+    source.write_text("def calculate(value):\n    return value + 1\n", encoding="utf-8")
+    manifest = tmp_path / "requirements.txt"
+    manifest.write_text("", encoding="utf-8")
+
+    record = create_intake(
+        [source, manifest],
+        instructions=r'Review the source file "C:\Research\Project\challenge.py".',
+        store_root=tmp_path / "store",
+    )
+
+    assert record["status"] == "ready_for_planning_review"
+    assert "referenced_input_missing" not in record["issues"]
+    assert record["inventory"]["missing_referenced_files"] == []
+
+
+def test_dot_relative_nested_path_is_normalized_without_losing_path_segments(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "project"
+    source = project / "src" / "challenge.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("def calculate(value):\n    return value + 1\n", encoding="utf-8")
+    (project / "requirements.txt").write_text("", encoding="utf-8")
+
+    record = create_intake(
+        [project],
+        instructions="Review ./src/challenge.py and requirements.txt.",
+        store_root=tmp_path / "store",
+    )
+
+    assert record["status"] == "ready_for_planning_review"
+    assert "referenced_input_missing" not in record["issues"]
+    assert record["inventory"]["missing_referenced_files"] == []
+
+
 def test_intake_does_not_execute_supplied_code_and_preserves_original(
     tmp_path: Path,
 ) -> None:

@@ -12,7 +12,7 @@ from typing import Any
 
 from .models import Evidence, Finding, make_finding
 
-SCANNER_VERSION = f"stdlib-ast-{sys.version_info.major}.{sys.version_info.minor}"
+SCANNER_VERSION = f"stdlib-ast-{sys.version_info.major}.{sys.version_info.minor}-import-aliases-v2"
 SKIP_DIRS = {
     ".git",
     ".venv",
@@ -55,12 +55,77 @@ def _call_name(node: ast.expr) -> str:
     return ".".join(reversed(parts))
 
 
+def _static_import_aliases(tree: ast.AST) -> dict[str, str]:
+    """Resolve unambiguous, unshadowed static import aliases in one module.
+
+    This is deliberately conservative. If a candidate alias is assigned,
+    deleted, used as an argument/definition name, or imported to a conflicting
+    target anywhere in the module, it is not resolved. The scanner therefore
+    avoids guessing across scopes or attempting general data-flow analysis.
+    """
+    candidates: dict[str, set[str]] = {}
+    shadowed: set[str] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            shadowed.add(node.id)
+        elif isinstance(node, ast.arg):
+            shadowed.add(node.arg)
+        elif isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ) or (isinstance(node, ast.ExceptHandler) and isinstance(node.name, str)):
+            shadowed.add(node.name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            shadowed.update(node.names)
+
+        if isinstance(node, ast.Import):
+            for imported in node.names:
+                local_name = imported.asname or imported.name.split(".", 1)[0]
+                # Without ``as``, Python binds the top-level package name.
+                target = imported.name if imported.asname else local_name
+                candidates.setdefault(local_name, set()).add(target)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            for imported in node.names:
+                if imported.name == "*":
+                    continue
+                local_name = imported.asname or imported.name
+                target = f"{node.module}.{imported.name}"
+                candidates.setdefault(local_name, set()).add(target)
+
+    aliases: dict[str, str] = {}
+    for local_name, targets in candidates.items():
+        if local_name in shadowed or len(targets) != 1:
+            continue
+        target = next(iter(targets))
+        if target in {"builtins.eval", "builtins.exec"}:
+            target = target.rsplit(".", 1)[-1]
+        aliases[local_name] = target
+    return aliases
+
+
+def _resolve_call_alias(name: str, aliases: dict[str, str]) -> str:
+    direct = aliases.get(name)
+    if direct is not None:
+        return direct
+    first, separator, remainder = name.partition(".")
+    target = aliases.get(first, first)
+    return f"{target}.{remainder}" if separator else target
+
+
 class _RuleVisitor(ast.NodeVisitor):
-    def __init__(self, path: str, source: str, *, max_findings: int = MAX_SCAN_FINDINGS) -> None:
+    def __init__(
+        self,
+        path: str,
+        source: str,
+        *,
+        aliases: dict[str, str] | None = None,
+        max_findings: int = MAX_SCAN_FINDINGS,
+    ) -> None:
         self.path = path
         self.findings: list[Finding] = []
         self.max_findings = max_findings
         self.truncated = False
+        self.aliases = aliases or {}
 
     def _add(
         self,
@@ -96,9 +161,9 @@ class _RuleVisitor(ast.NodeVisitor):
             )
         )
 
-    def visit_Call(self, node: ast.Call) -> None:  # noqa: N802 - ast visitor API
-        name = _call_name(node.func)
-        if name in {"eval", "exec"}:
+    def visit_Call(self, node: ast.Call) -> None:
+        name = _resolve_call_alias(_call_name(node.func), self.aliases)
+        if name in {"eval", "exec", "builtins.eval", "builtins.exec"}:
             self._add(
                 node,
                 rule_id="PY-DYNAMIC-EVAL",
@@ -250,7 +315,10 @@ def scan_python_sources(
                 if node_count > MAX_AST_NODES_PER_FILE:
                     raise OverflowError("ast_node_limit")
             visitor = _RuleVisitor(
-                relative, source, max_findings=remaining_findings
+                relative,
+                source,
+                aliases=_static_import_aliases(tree),
+                max_findings=remaining_findings,
             )
             # The visitor uses only fixed syntax rules and stores no source
             # snippets or literal values in the finding record.

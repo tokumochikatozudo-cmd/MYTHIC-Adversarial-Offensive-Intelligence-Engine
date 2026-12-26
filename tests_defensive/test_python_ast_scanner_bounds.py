@@ -76,6 +76,71 @@ def test_source_scanner_rejects_invalid_declared_encoding_without_replacement() 
     assert result["finding_count"] == 0
 
 
+def test_source_scanner_resolves_unshadowed_imported_aliases() -> None:
+    source = (
+        b"import builtins as core\n"
+        b"from builtins import exec as execute\n"
+        b"import subprocess as proc\n"
+        b"from subprocess import Popen as launch\n"
+        b"import requests as http\n"
+        b"from requests import get as fetch\n"
+        b"import pickle as serializer\n"
+        b"from pickle import load as restore\n"
+        b"def analyze(expression, command, endpoint, handle):\n"
+        b"    core.eval(expression)\n"
+        b"    execute(expression)\n"
+        b"    proc.run(command, shell=True)\n"
+        b"    launch(command, shell=True)\n"
+        b"    http.post(endpoint, verify=False)\n"
+        b"    fetch(endpoint, verify=False)\n"
+        b"    serializer.loads(handle)\n"
+        b"    restore(handle)\n"
+    )
+
+    result = scan_python_sources([("src/aliased.py", source)])
+
+    rule_counts: dict[str, int] = {}
+    for finding in result["findings"]:
+        rule_id = finding["evidence"]["source_id"]
+        rule_counts[rule_id] = rule_counts.get(rule_id, 0) + 1
+
+    assert result["status"] == "completed"
+    assert result["scanned_files"] == 1
+    assert rule_counts == {
+        "PY-DYNAMIC-EVAL": 2,
+        "PY-SUBPROCESS-SHELL-TRUE": 2,
+        "PY-TLS-VERIFY-FALSE": 2,
+        "PY-UNSAFE-PICKLE": 2,
+    }
+
+
+def test_source_scanner_abstains_when_an_import_alias_is_shadowed() -> None:
+    sources = [
+        (
+            "src/parameter_shadow.py",
+            (
+                b"from builtins import eval as evaluate\n"
+                b"def parse_expression(evaluate, expression):\n"
+                b"    return evaluate(expression)\n"
+            ),
+        ),
+        (
+            "src/assignment_shadow.py",
+            (
+                b"import subprocess as proc\n"
+                b"proc = get_safe_wrapper()\n"
+                b"def run(command):\n"
+                b"    return proc.run(command, shell=True)\n"
+            ),
+        ),
+    ]
+
+    result = scan_python_sources(sources)
+
+    assert result["scanned_files"] == 2
+    assert result["finding_count"] == 0
+
+
 def test_source_scanner_reports_file_total_byte_and_file_size_limits() -> None:
     sources = [
         ("a.py", b"x = 1\n"),

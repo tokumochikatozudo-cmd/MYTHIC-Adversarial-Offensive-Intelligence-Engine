@@ -46,8 +46,12 @@ jobs:
             --exit-code 1
 
   test:
-    name: MYTHIC regression tests
-    runs-on: ubuntu-latest
+    name: MYTHIC regression tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -66,34 +70,16 @@ jobs:
             requirements-mythic.txt
             requirements-mythic-dev.txt
 
-      - name: Apply the pinned local OpenMythos research patch
-        run: python scripts/apply_openmythos_local_patch.py
-
       - name: Install MYTHIC runtime and development dependencies
         run: python -m pip install -r requirements-mythic-dev.txt
 
-      - name: Compile Python sources
-        run: python -m compileall -q mythic.py mythic_brain mythic_defense tests_defensive
+      - name: Run the shared Linux/WSL validation script
+        if: runner.os == 'Linux'
+        env:
+          MYTHIC_PYTHON: python
+        run: bash scripts/run_linux_validation.sh
 
-      - name: Lint first-party Python sources
-        run: >-
-          python -m ruff check
-          mythic_brain/ctf_router_web_firmware.py
-          mythic_brain/ctf_router_web_workflow.py
-          mythic_brain/task_registry.py
-          mythic_brain/adapter_dispatch.py
-          mythic_brain/workflow_runtime.py
-          mythic_brain/workflow_supervisor.py
-          mythic_brain/ollama_client.py
-          mythic_brain/ctf_crypto_blessed.py
-          tests_defensive/test_ctf_router_web_firmware.py
-          tests_defensive/test_ctf_router_web_workflow.py
-          tests_defensive/test_adapter_dispatch.py
-          tests_defensive/test_task_registry.py
-          tests_defensive/test_artex_sync.py
-          tests_defensive/test_defensive_pipeline.py
-          tests_defensive/test_mythic_brain.py
-          tests_defensive/test_ctf_crypto_blessed.py
-
-      - name: Run MYTHIC regression suite
-        run: python -m pytest tests_defensive -q
+      - name: Run Windows validation script
+        if: runner.os == 'Windows'
+        run: ./scripts/run_windows_validation.ps1
+        shell: pwsh
