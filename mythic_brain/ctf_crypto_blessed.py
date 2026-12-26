@@ -14,8 +14,9 @@ import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from mythic_paths import private_data_root
 from typing import Any
+
+from mythic_paths import private_data_root
 
 from .ctf_instance import CTFInstanceError, validate_ctf_endpoint
 from .execution_telemetry import (

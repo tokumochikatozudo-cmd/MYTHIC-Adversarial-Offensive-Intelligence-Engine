@@ -2145,15 +2145,19 @@ class WorkflowSupervisor:
             step = self._step_row(connection, workflow_id, step_id)
             if step["state"] != "interrupted_unknown":
                 raise WorkflowError("only interrupted-unknown steps can be reconciled")
-            if outcome == "succeeded" and step["effect"] == "read_only" and step["capability"] in local_read_only_receipt_ids:
-                if (
+            if (
+                outcome == "succeeded"
+                and step["effect"] == "read_only"
+                and step["capability"] in local_read_only_receipt_ids
+                and (
                     normalized_receipt is None
                     or normalized_receipt.get("adapter_id") != step["capability"]
                     or normalized_receipt.get("output_sha256") != evidence_sha256
-                ):
-                    raise WorkflowError(
-                        "local read-only success reconciliation requires a matching step-specific adapter receipt"
-                    )
+                )
+            ):
+                raise WorkflowError(
+                    "local read-only success reconciliation requires a matching step-specific adapter receipt"
+                )
             if outcome == "succeeded" and step["effect"] == "remote_mutation":
                 if step["capability"] == "non_destructive_lab_inventory":
                     binding = self._dispatch_binding(connection, workflow_id)
@@ -2507,9 +2511,7 @@ class WorkflowSupervisor:
         for event in self.events(workflow_id):
             if event["step_id"] != step_id:
                 continue
-            if event["event_type"] == "step_succeeded":
-                receipt = event["payload"].get("receipt")
-            elif (
+            if event["event_type"] == "step_succeeded" or (
                 event["event_type"] == "step_reconciled"
                 and event["payload"].get("outcome") == "succeeded"
             ):

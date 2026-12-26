@@ -458,7 +458,9 @@ def create_universal_workflow(
             raise AdapterDispatchError(
                 "Python project review requires only verified local intake and planning-preview IDs; it is offline and read-only"
             )
-        from .python_project_review_workflow import create_python_project_review_workflow
+        from .python_project_review_workflow import (
+            create_python_project_review_workflow,
+        )
 
         return create_python_project_review_workflow(
             intake_id,

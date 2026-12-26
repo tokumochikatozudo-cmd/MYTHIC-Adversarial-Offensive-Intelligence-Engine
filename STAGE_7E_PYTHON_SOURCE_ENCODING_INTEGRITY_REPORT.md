@@ -59,9 +59,10 @@ Validated on the active Windows workspace with Python **3.12.10**:
 | Focused intake, AST scanner, Python review, resolver, guided execution, completion and supervisor regression | **143 passed, 3 skipped** |
 | Full `tests_defensive` suite | **678 passed, 5 skipped, 102 subtests passed** |
 | Full-suite duration | **215.09 seconds** |
-| Clean dedicated publication clone (pinned submodules initialized and local OpenMythos patch applied) | **678 passed, 5 skipped, 102 subtests passed in 210.04 seconds** |
+| Clean dedicated publication clone after CI lint corrections (pinned submodules initialized and local OpenMythos patch applied) | **678 passed, 5 skipped, 102 subtests passed in 213.10 seconds** |
+| Ruff **0.17.8**, exact 16-file hosted-CI lint command | Passed after four diagnostics were corrected |
 
-Compilation, whitespace/diff checks and documentation-link validation are recorded in the repository's current README validation table after the final publication review. Ruff is not installed in the active local virtual environment and was not run. Full guided execution on native Linux/WSL was not part of this follow-on; no cross-platform parity claim is made.
+Compilation, whitespace/diff checks and documentation-link validation are recorded in the repository's current README validation table after the final publication review. The first hosted workflow passed its full-history Gitleaks job but its Ruff step reported four style diagnostics in three first-party files; the test step was skipped as a consequence. The import-order and equivalent-condition corrections are included in the publication follow-up. Full guided execution on native Linux/WSL was not part of this follow-on; no cross-platform parity claim is made.
 
 ## 6. Security and correctness boundaries
 
