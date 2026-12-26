@@ -1,12 +1,25 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
+import time
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+
+from mythic_brain.execution_telemetry import TelemetryLedger, record_boundary_event
+from mythic_brain.workflow_dispatch import (
+    create_dispatch_workflow,
+    dispatch_workflow,
+    verify_dispatch_completion,
+)
+from mythic_brain.workflow_supervisor import WorkflowSupervisor
+from tests_defensive.test_workflow_dispatch import (
+    _FakeArtexClient,
+    _completion_fixture,
+)
 
 from mythic_brain.adaptive_runtime import (
     DEFAULT_SETTINGS,
@@ -25,6 +38,58 @@ def _settings(**overrides):
     return {**DEFAULT_SETTINGS, **overrides}
 
 
+class _BenchmarkArtexClient(_FakeArtexClient):
+    """Deterministic ARTEX test double that emits the real telemetry schema."""
+
+    def __init__(self, ledger: TelemetryLedger, *, delay_ms: int, emit_error: bool, task_id: str):
+        super().__init__(task_id=task_id)
+        self.ledger = ledger
+        self.delay_ms = delay_ms
+        self.emit_error = emit_error
+
+    def verify_local_lab_task_submission(self, *, task_id, **kwargs):
+        started = time.monotonic()
+        time.sleep(self.delay_ms / 1000)
+        result = super().verify_local_lab_task_submission(task_id=task_id, **kwargs)
+        elapsed = max(1, round((time.monotonic() - started) * 1000))
+        identity = {"task_id": str(task_id)}
+        if self.emit_error:
+            record_boundary_event(
+                boundary="artex_http",
+                provider="ARTEX",
+                operation="GET:task_verification_fixture_retry",
+                outcome="error",
+                duration_ms=elapsed,
+                identity=identity,
+                ledger=self.ledger,
+            )
+        record_boundary_event(
+            boundary="artex_http",
+            provider="ARTEX",
+            operation="GET:task_verification_fixture",
+            outcome="success",
+            duration_ms=elapsed,
+            identity=identity,
+            ledger=self.ledger,
+        )
+        return result
+
+    def task_evidence_bundle(self, task_id, *, activity_limit=500):
+        started = time.monotonic()
+        time.sleep(self.delay_ms / 1000)
+        result = super().task_evidence_bundle(task_id, activity_limit=activity_limit)
+        record_boundary_event(
+            boundary="evidence_retrieval",
+            provider="ARTEX",
+            operation="task_evidence_bundle_fixture",
+            outcome="success",
+            duration_ms=max(1, round((time.monotonic() - started) * 1000)),
+            identity={"task_id": str(task_id)},
+            ledger=self.ledger,
+        )
+        return result
+
+
 def _measurements(
     evidence_root: Path,
     *,
@@ -32,64 +97,127 @@ def _measurements(
     candidate_settings=None,
     regress=False,
     failed_check_at=None,
+    profile_store_root: Path | None = None,
 ):
-    baseline_profile = baseline_profile or load_active_profile()
+    """Create five independent baseline/candidate pairs through MYTHIC itself.
+
+    Test-only fake boundaries produce real TelemetryLedger rows with elapsed
+    durations. The benchmark API receives identities and report digests only;
+    it never receives latency/error values from this helper.
+    """
+    from mythic_brain.adaptive_runtime import load_active_profile
+    from mythic_brain.unified_orchestrator import create_plan
+
+    private_root = evidence_root.parent
+    profile_store = profile_store_root or (private_root / "adaptive-runtime")
+    baseline_profile = baseline_profile or load_active_profile(store_root=profile_store)
     candidate_settings = candidate_settings or dict(DEFAULT_SETTINGS)
+    workflow_db = private_root / "orchestration" / "workflows.sqlite3"
+    telemetry_db = private_root / "orchestration" / "execution-telemetry.sqlite3"
+    workflow_store = WorkflowSupervisor(workflow_db)
+    telemetry = TelemetryLedger(telemetry_db)
+    plan_root = private_root / "orchestration" / "plans"
+    batch_id = uuid.uuid4().hex
+    route = {
+        "route": "authorized_lab_task",
+        "confidence": 0.99,
+        "probabilities": {
+            "authorized_lab_task": 0.99,
+            "local_defensive_review": 0.005,
+            "out_of_scope": 0.005,
+        },
+        "model": "OpenMythos-adaptive-fixture",
+        "needs_human_review": True,
+    }
     values = []
+
     for index in range(5):
         pair = {}
-        for label, offset in (("baseline", 1), ("candidate", 2)):
-            workflow_id = "wf-" + f"{index * 2 + offset:032x}"
-            task_id = str(index * 2 + offset)
-            failed = label == "candidate" and index == failed_check_at
-            body = {
-                "schema_version": 1,
-                "created_at": "2026-12-19T00:00:00Z",
-                "workflow_id": workflow_id,
-                "task_id": task_id,
-                "status": "completed_unverified" if failed else "completed_verified",
-                "summary": "Synthetic test evidence fixture.",
-                "checks": [{"check": "scope", "passed": not failed}],
-                "human_review_required": True,
-                "source_claims_are_not_truth": True,
-                "verification_level": "deterministic_contract_scope_and_provenance",
-                "task_class_id": "service_inventory",
-                "task_class_version": 1,
-                "goal_sha256": "a" * 64,
-                "scope_sha256": "b" * 64,
-                "runtime_profile_id": baseline_profile["profile_id"],
-                "runtime_profile_sha256": baseline_profile["profile_sha256"],
-                "runtime_settings": (
-                    baseline_profile["settings"]
-                    if label == "baseline"
-                    else candidate_settings
-                ),
-            }
-            digest = hashlib.sha256(
-                json.dumps(
-                    body, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-                ).encode()
-            ).hexdigest()
-            report_dir = evidence_root / workflow_id
-            report_dir.mkdir(parents=True, exist_ok=True)
-            (report_dir / f"{digest}.json").write_text(
-                json.dumps({**body, "report_sha256": digest}), encoding="utf-8"
+        for label in ("baseline", "candidate"):
+            is_candidate = label == "candidate"
+            selected_settings = candidate_settings if is_candidate else baseline_profile["settings"]
+            delay_ms = 80 if (regress and is_candidate) else (35 if not is_candidate else 1)
+            client = _BenchmarkArtexClient(
+                telemetry,
+                delay_ms=delay_ms,
+                emit_error=bool(regress and is_candidate),
+                task_id=str(1000 + index * 2 + (2 if is_candidate else 1)),
             )
-            pair[f"{label}_workflow_id"] = workflow_id
-            pair[f"{label}_task_id"] = task_id
-            pair[f"{label}_report_sha256"] = digest
-        values.append(
-            {
-                "case_id": f"case-{index + 1}",
-                **pair,
-                "baseline_latency_ms": 1000 + index * 10,
-                "candidate_latency_ms": 800 + index * 10
-                if not regress
-                else 1200 + index * 10,
-                "baseline_errors": 1,
-                "candidate_errors": 1 if not regress else 2,
-            }
-        )
+            run_root = (
+                private_root / "adaptive-fixture-runs" / batch_id
+                / f"case-{index + 1}" / label
+            )
+
+            def fake_route(_request: str) -> dict:
+                time.sleep(delay_ms / 1000)
+                return route
+
+            def fake_nariq(*_args, **_kwargs) -> dict:
+                started = time.monotonic()
+                time.sleep(delay_ms / 1000)
+                record_boundary_event(
+                    boundary="nariq_inference",
+                    provider="nariq",
+                    operation="chat_completion_fixture",
+                    outcome="success",
+                    duration_ms=max(1, round((time.monotonic() - started) * 1000)),
+                    ledger=telemetry,
+                )
+                return {
+                    "content": json.dumps(
+                        {
+                            "intent": "authorized_lab_task",
+                            "profile": "service_inventory",
+                            "risk_flags": [],
+                        }
+                    ),
+                    "model": "NariQ-adaptive-fixture",
+                }
+
+            with (
+                patch.dict(os.environ, {"MYTHIC_DATA_DIR": str(private_root)}),
+                patch("mythic_brain.adaptive_runtime._store_root", return_value=profile_store),
+                patch("mythic_brain.unified_orchestrator._plan_root", return_value=plan_root),
+                patch("mythic_brain.unified_orchestrator._openmythos_route", side_effect=fake_route),
+                patch("mythic_brain.unified_orchestrator.chat_local_model", side_effect=fake_nariq),
+            ):
+                plan = create_plan(
+                    request="Inventory my own isolated private lab host without destructive actions.",
+                    target="192.168.56.101",
+                    timeout_seconds=selected_settings["artex_timeout_seconds"],
+                    model_timeout_seconds=selected_settings["model_timeout_seconds"],
+                    evidence_activity_page_size=selected_settings["evidence_activity_page_size"],
+                    telemetry_ledger=telemetry,
+                )
+                workflow = create_dispatch_workflow(plan["plan_id"], supervisor=workflow_store)
+                submitted = dispatch_workflow(
+                    workflow["workflow_id"],
+                    workflow_approval_code=workflow["approval_code"],
+                    plan_approval_code=plan["approval_code"],
+                    confirm_authorized_lab=True,
+                    client=client,
+                    supervisor=workflow_store,
+                )
+                assert submitted["state"] == "completed"
+                run_root.mkdir(parents=True, exist_ok=True)
+                manifest_path, artifact_root = _completion_fixture(
+                    run_root, workflow, plan, client
+                )
+                if failed_check_at == index and is_candidate:
+                    client.completion_snapshot["completeness"]["activity"]["may_have_more"] = True
+                report = verify_dispatch_completion(
+                    workflow["workflow_id"],
+                    manifest_path=str(manifest_path),
+                    artifact_root=str(artifact_root),
+                    client=client,
+                    supervisor=workflow_store,
+                    report_store_root=str(evidence_root),
+                    telemetry_ledger=telemetry,
+                )
+
+            pair[f"{label}_workflow_id"] = workflow["workflow_id"]
+            pair[f"{label}_report_sha256"] = report["report_sha256"]
+        values.append({"case_id": f"case-{index + 1}", **pair})
     return values
 
 
@@ -105,9 +233,12 @@ def _candidate(store: Path, settings=None, learning_candidate_id=None):
             evidence_root,
             baseline_profile=baseline,
             candidate_settings=settings,
+            profile_store_root=store,
         ),
         baseline_profile=baseline,
         evidence_root=evidence_root,
+        plan_root=store.parent / "orchestration" / "plans",
+        adaptive_store_root=store,
     )
     return create_profile_candidate(
         settings,
@@ -150,11 +281,11 @@ def test_benchmark_requires_five_independent_measured_cases(tmp_path: Path):
         )
 
 
-def test_benchmark_rejects_duplicate_task_ids(tmp_path: Path):
+def test_benchmark_rejects_duplicate_workflow_ids(tmp_path: Path):
     evidence_root = tmp_path / "evidence"
     settings = _settings(model_timeout_seconds=950)
     measurements = _measurements(evidence_root, candidate_settings=settings)
-    measurements[1]["candidate_task_id"] = measurements[1]["baseline_task_id"]
+    measurements[1]["candidate_workflow_id"] = measurements[0]["baseline_workflow_id"]
     with pytest.raises(AdaptiveProfileError, match="unique"):
         build_benchmark_report(settings, measurements, evidence_root=evidence_root)
 
@@ -166,7 +297,7 @@ def test_benchmark_rejects_duplicate_source_reports(tmp_path: Path):
     measurements[1]["candidate_report_sha256"] = measurements[1][
         "baseline_report_sha256"
     ]
-    with pytest.raises(AdaptiveProfileError, match="valid and unique"):
+    with pytest.raises(AdaptiveProfileError, match="unique"):
         build_benchmark_report(settings, measurements, evidence_root=evidence_root)
 
 
@@ -195,7 +326,7 @@ def test_policy_invariant_failure_prevents_profile_candidate(tmp_path: Path):
     measurements = _measurements(
         evidence_root, candidate_settings=settings, failed_check_at=2
     )
-    with pytest.raises(AdaptiveProfileError, match="completed_verified"):
+    with pytest.raises(AdaptiveProfileError, match="fully passing"):
         build_benchmark_report(settings, measurements, evidence_root=evidence_root)
 
 
@@ -212,7 +343,7 @@ def test_benchmark_rejects_tampered_source_completion_report(tmp_path: Path):
     report = json.loads(report_path.read_text(encoding="utf-8"))
     report["summary"] = "tampered"
     report_path.write_text(json.dumps(report), encoding="utf-8")
-    with pytest.raises(AdaptiveProfileError, match="completed_verified"):
+    with pytest.raises(AdaptiveProfileError, match="fully passing"):
         build_benchmark_report(settings, measurements, evidence_root=evidence_root)
 
 
@@ -322,7 +453,7 @@ def test_source_completion_report_is_revalidated_before_candidate_review(
     source_report = json.loads(report_path.read_text(encoding="utf-8"))
     source_report["summary"] = "tampered after candidate creation"
     report_path.write_text(json.dumps(source_report), encoding="utf-8")
-    with pytest.raises(AdaptiveProfileError, match="completed_verified"):
+    with pytest.raises(AdaptiveProfileError, match="fully passing"):
         review_profile_candidate(
             candidate["candidate_id"],
             decision="approved",

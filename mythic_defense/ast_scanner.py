@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import io
 import os
 import sys
-from pathlib import Path
+import tokenize
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .models import Evidence, Finding, make_finding
@@ -25,6 +27,21 @@ SKIP_DIRS = {
     "logs",
 }
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
+MAX_SCAN_FILES = 256
+MAX_SCAN_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_AST_NODES_PER_FILE = 100_000
+MAX_SCAN_FINDINGS = 1_000
+MAX_SCAN_DEPTH = 16
+MAX_SCAN_DIRECTORIES = 2_048
+MAX_SCAN_FILES_PER_DIRECTORY = 4_096
+
+
+def decode_python_source(raw_source: bytes) -> str:
+    """Decode Python source using its PEP 263 declaration and strict bytes."""
+    if not isinstance(raw_source, bytes):
+        raise TypeError("Python source must be bytes")
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(raw_source).readline)
+    return raw_source.decode(encoding)
 
 
 def _call_name(node: ast.expr) -> str:
@@ -39,10 +56,11 @@ def _call_name(node: ast.expr) -> str:
 
 
 class _RuleVisitor(ast.NodeVisitor):
-    def __init__(self, path: str, source: str) -> None:
+    def __init__(self, path: str, source: str, *, max_findings: int = MAX_SCAN_FINDINGS) -> None:
         self.path = path
-        self.source_lines = source.splitlines()
         self.findings: list[Finding] = []
+        self.max_findings = max_findings
+        self.truncated = False
 
     def _add(
         self,
@@ -146,63 +164,303 @@ class _RuleVisitor(ast.NodeVisitor):
             )
         self.generic_visit(node)
 
+    def generic_visit(self, node: ast.AST) -> None:
+        # Stop traversing as soon as the finding budget is exhausted. This is
+        # deliberately a reporting ceiling, not a security verdict.
+        if len(self.findings) >= self.max_findings:
+            self.truncated = True
+            return
+        super().generic_visit(node)
 
-def scan_python_tree(root: Path) -> dict[str, Any]:
-    """Scan Python source files below root without following symlinks or executing code."""
 
-    root = root.resolve(strict=True)
-    findings: list[Finding] = []
+def scan_python_sources(
+    sources: list[tuple[str, bytes]],
+    *,
+    max_files: int = MAX_SCAN_FILES,
+    max_total_bytes: int = MAX_SCAN_TOTAL_BYTES,
+    max_file_bytes: int = MAX_SOURCE_BYTES,
+    max_findings: int = MAX_SCAN_FINDINGS,
+) -> dict[str, Any]:
+    """Scan already-preserved Python source bytes with deterministic resource limits.
+
+    Source labels are relative evidence paths. The function parses bytes only;
+    it never imports, compiles, executes or evaluates the reviewed project.
+    """
+    limits = (max_files, max_total_bytes, max_file_bytes, max_findings)
+    if any(type(value) is not int or value < 1 for value in limits):
+        raise ValueError("AST scan limits must be positive integers")
+
+    normalized: list[tuple[str, bytes]] = []
+    seen: set[str] = set()
+    for raw_path, raw_source in sources:
+        if not isinstance(raw_path, str) or not isinstance(raw_source, bytes):
+            raise TypeError("Python sources must be (relative_path, bytes) pairs")
+        relative = raw_path.replace("\\", "/")
+        parsed = PurePosixPath(relative)
+        if (
+            not relative
+            or parsed.is_absolute()
+            or ".." in parsed.parts
+            or re_drive_prefix(relative)
+            or parsed.suffix.casefold() != ".py"
+        ):
+            raise ValueError("Python source evidence paths must be safe relative .py paths")
+        key = relative.casefold()
+        if key in seen:
+            raise ValueError("Python source evidence paths must be unique")
+        seen.add(key)
+        normalized.append((relative, raw_source))
+
+    normalized.sort(key=lambda item: item[0].casefold())
+    findings: list[dict[str, Any]] = []
     scanned_files = 0
     parse_errors = 0
     oversized_files = 0
+    ast_node_limit_files = 0
+    total_bytes = 0
+    omitted_files = max(0, len(normalized) - max_files)
+    total_limit_files = 0
+    findings_truncated = False
 
-    for current, directories, filenames in os.walk(root, followlinks=False):
-        current_path = Path(current)
-        directories[:] = [
-            name
-            for name in directories
-            if name not in SKIP_DIRS and not (current_path / name).is_symlink()
-        ]
-        for filename in filenames:
-            if not filename.endswith(".py"):
-                continue
-            path = current_path / filename
-            if path.is_symlink():
-                continue
-            try:
-                relative = path.resolve(strict=True).relative_to(root).as_posix()
-                if path.stat().st_size > MAX_SOURCE_BYTES:
-                    oversized_files += 1
-                    continue
-                source = path.read_text(encoding="utf-8", errors="replace")
-                tree = ast.parse(source, filename=relative)
-            except (OSError, SyntaxError, ValueError):
-                parse_errors += 1
-                continue
-            scanned_files += 1
-            visitor = _RuleVisitor(relative, source)
+    for relative, raw_source in normalized[:max_files]:
+        if len(raw_source) > max_file_bytes:
+            oversized_files += 1
+            continue
+        if total_bytes + len(raw_source) > max_total_bytes:
+            total_limit_files += 1
+            continue
+        total_bytes += len(raw_source)
+        remaining_findings = max_findings - len(findings)
+        if remaining_findings <= 0:
+            findings_truncated = True
+            break
+        try:
+            # Python source encoding is defined by PEP 263. Honor a valid
+            # encoding cookie and UTF-8 BOM, and reject undecodable bytes
+            # rather than silently replacing them and analyzing altered text.
+            source = decode_python_source(raw_source)
+            tree = ast.parse(source, filename=relative)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            parse_errors += 1
+            continue
+
+        node_count = 0
+        try:
+            for node_count, _node in enumerate(ast.walk(tree), start=1):
+                if node_count > MAX_AST_NODES_PER_FILE:
+                    raise OverflowError("ast_node_limit")
+            visitor = _RuleVisitor(
+                relative, source, max_findings=remaining_findings
+            )
+            # The visitor uses only fixed syntax rules and stores no source
+            # snippets or literal values in the finding record.
             visitor.visit(tree)
-            findings.extend(visitor.findings)
+        except OverflowError:
+            ast_node_limit_files += 1
+            continue
+        except (RecursionError, MemoryError):
+            ast_node_limit_files += 1
+            continue
 
+        scanned_files += 1
+        for finding in visitor.findings:
+            if len(findings) >= max_findings:
+                findings_truncated = True
+                break
+            item = finding.to_dict()
+            # Detection timestamps are deliberately omitted from this
+            # deterministic artifact so independent reproduction is stable.
+            item.pop("detected_at", None)
+            findings.append(item)
+        if visitor.truncated:
+            findings_truncated = True
+        if findings_truncated:
+            break
+
+    limits_reached = bool(
+        omitted_files
+        or total_limit_files
+        or oversized_files
+        or ast_node_limit_files
+        or parse_errors
+        or findings_truncated
+    )
     return {
         "scanner": "python-ast",
-        "status": "completed",
+        "status": "completed_with_limits" if limits_reached else "completed",
         "version": SCANNER_VERSION,
+        "source_files_provided": len(normalized),
         "scanned_files": scanned_files,
         "parse_errors": parse_errors,
         "oversized_files_skipped": oversized_files,
-        "findings": [finding.to_dict() for finding in findings],
-        "raw": {
-            "scanner": "mythic-python-ast",
-            "version": SCANNER_VERSION,
-            "scanned_files": scanned_files,
-            "parse_errors": parse_errors,
-            "oversized_files_skipped": oversized_files,
-            "rule_ids": [
-                "PY-DYNAMIC-EVAL",
-                "PY-SUBPROCESS-SHELL-TRUE",
-                "PY-TLS-VERIFY-FALSE",
-                "PY-UNSAFE-PICKLE",
-            ],
+        "ast_node_limit_files": ast_node_limit_files,
+        "omitted_files_by_file_limit": omitted_files,
+        "files_skipped_by_total_byte_limit": total_limit_files,
+        "bytes_parsed": total_bytes,
+        "finding_count": len(findings),
+        "findings_truncated": findings_truncated,
+        "rule_ids": [
+            "PY-DYNAMIC-EVAL",
+            "PY-SUBPROCESS-SHELL-TRUE",
+            "PY-TLS-VERIFY-FALSE",
+            "PY-UNSAFE-PICKLE",
+        ],
+        "findings": findings,
+        "limits": {
+            "max_files": max_files,
+            "max_total_bytes": max_total_bytes,
+            "max_file_bytes": max_file_bytes,
+            "max_ast_nodes_per_file": MAX_AST_NODES_PER_FILE,
+            "max_findings": max_findings,
+        },
+        "policy": {
+            "source_execution": False,
+            "imports_performed": False,
+            "network_access": False,
+            "source_mutation": False,
         },
     }
+
+
+def re_drive_prefix(value: str) -> bool:
+    """Reject Windows drive-qualified evidence labels on every host platform."""
+    return len(value) >= 2 and value[0].isalpha() and value[1] == ":"
+
+
+def scan_python_tree(
+    root: Path,
+    *,
+    max_files: int = MAX_SCAN_FILES,
+    max_total_bytes: int = MAX_SCAN_TOTAL_BYTES,
+) -> dict[str, Any]:
+    """Scan a local directory with deterministic depth, file and byte ceilings."""
+    if type(max_files) is not int or max_files < 1:
+        raise ValueError("max_files must be a positive integer")
+    if type(max_total_bytes) is not int or max_total_bytes < 1:
+        raise ValueError("max_total_bytes must be a positive integer")
+    requested = Path(root).expanduser()
+    if str(requested).startswith(("\\\\", "//")):
+        raise ValueError("network/UNC source trees are not accepted")
+    absolute = Path(os.path.abspath(requested))
+    current = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        current = current / part
+        junction = getattr(current, "is_junction", None)
+        if current.is_symlink() or bool(junction and junction()):
+            raise ValueError("source tree path contains a symlink or junction")
+    root = requested.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("source tree must be a local directory")
+
+    files: list[tuple[str, Path]] = []
+    candidates_seen = 0
+    omitted_depth = 0
+    omitted_directory_limit = 0
+    omitted_file_directory_limit = 0
+    directories_visited = 0
+    for current_name, directories, filenames in os.walk(root, topdown=True, followlinks=False):
+        if directories_visited >= MAX_SCAN_DIRECTORIES:
+            omitted_directory_limit += len(directories) or 1
+            directories[:] = []
+        else:
+            directories_visited += 1
+        current_path = Path(current_name)
+        depth = len(current_path.relative_to(root).parts)
+        retained: list[str] = []
+        for name in sorted(directories):
+            candidate = current_path / name
+            junction = getattr(candidate, "is_junction", None)
+            if name.casefold() in {item.casefold() for item in SKIP_DIRS}:
+                continue
+            if candidate.is_symlink() or bool(junction and junction()):
+                continue
+            if depth >= MAX_SCAN_DEPTH:
+                omitted_depth += 1
+                continue
+            retained.append(name)
+        directories[:] = retained
+        filenames.sort()
+        python_files_in_directory = 0
+        for filename in filenames:
+            if not filename.casefold().endswith(".py"):
+                continue
+            python_files_in_directory += 1
+            if python_files_in_directory > MAX_SCAN_FILES_PER_DIRECTORY:
+                omitted_file_directory_limit += 1
+                continue
+            candidate = current_path / filename
+            junction = getattr(candidate, "is_junction", None)
+            if candidate.is_symlink() or bool(junction and junction()):
+                continue
+            try:
+                resolved = candidate.resolve(strict=True)
+                resolved.relative_to(root)
+                if not candidate.is_file():
+                    continue
+                candidates_seen += 1
+                if len(files) < max_files:
+                    files.append((resolved.relative_to(root).as_posix(), resolved))
+            except (OSError, ValueError):
+                continue
+
+    files.sort(key=lambda item: item[0].casefold())
+    source_data: list[tuple[str, bytes]] = []
+    oversized_files = 0
+    total_limit_files = 0
+    total_read = 0
+    for relative, path in files[:max_files]:
+        try:
+            size = path.stat().st_size
+            if size > MAX_SOURCE_BYTES:
+                oversized_files += 1
+                continue
+            if total_read + size > max_total_bytes:
+                total_limit_files += 1
+                continue
+            raw = path.read_bytes()
+            if len(raw) != size:
+                total_limit_files += 1
+                continue
+            source_data.append((relative, raw))
+            total_read += len(raw)
+        except OSError:
+            continue
+    result = scan_python_sources(
+        source_data,
+        max_files=max_files,
+        max_total_bytes=max_total_bytes,
+    )
+    if omitted_depth:
+        result["omitted_directories_by_depth_limit"] = omitted_depth
+        result["status"] = "completed_with_limits"
+    if omitted_directory_limit:
+        result["omitted_directories_at_directory_limit"] = omitted_directory_limit
+        result["status"] = "completed_with_limits"
+    if omitted_file_directory_limit:
+        result["omitted_files_at_directory_limit"] = omitted_file_directory_limit
+        result["status"] = "completed_with_limits"
+    result["omitted_files_by_file_limit"] = max(
+        result.get("omitted_files_by_file_limit", 0),
+        max(0, candidates_seen - max_files),
+    )
+    result["oversized_files_skipped"] += oversized_files
+    result["files_skipped_by_total_byte_limit"] += total_limit_files
+    result["source_files_provided"] = candidates_seen
+    if result["omitted_files_by_file_limit"] or oversized_files or total_limit_files:
+        result["status"] = "completed_with_limits"
+    result["directories_visited"] = directories_visited
+    result["max_directories"] = MAX_SCAN_DIRECTORIES
+    result["max_files_per_directory"] = MAX_SCAN_FILES_PER_DIRECTORY
+    result["raw"] = {
+        "scanner": "mythic-python-ast",
+        "version": SCANNER_VERSION,
+        "directories_visited": directories_visited,
+        "max_directories": MAX_SCAN_DIRECTORIES,
+        "rule_ids": [
+            "PY-DYNAMIC-EVAL",
+            "PY-SUBPROCESS-SHELL-TRUE",
+            "PY-TLS-VERIFY-FALSE",
+            "PY-UNSAFE-PICKLE",
+        ],
+    }
+    return result

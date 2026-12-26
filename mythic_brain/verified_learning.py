@@ -23,8 +23,8 @@ from mythic_brain.learning_provenance import (
 )
 
 LEARNING_SCHEMA_VERSION = 1
-CANDIDATE_SCHEMA_VERSION = 3
-CANDIDATE_VERSION = 3
+CANDIDATE_SCHEMA_VERSION = 4
+CANDIDATE_VERSION = 4
 MAX_DATASET_BYTES = 2 * 1024 * 1024
 MAX_OBSERVATIONS = 200
 MIN_COHORT_SIZE = 5
@@ -70,6 +70,12 @@ CANDIDATE_FIELDS_V2 = (CANDIDATE_FIELDS_V1 - {"event_count", "event_head_sha256"
     "events"
 }
 CANDIDATE_FIELDS_V3 = CANDIDATE_FIELDS_V2 | {"evidence_provenance"}
+CANDIDATE_FIELDS_V4 = CANDIDATE_FIELDS_V3 | {
+    "outcome_evidence_status",
+    "evaluation_semantics",
+}
+OUTCOME_EVIDENCE_STATUS = "not_independently_verified"
+EVALUATION_SEMANTICS = "descriptive_reproduction_of_operator_supplied_labels"
 EVENT_FIELDS = frozenset(
     {
         "schema_version",
@@ -504,9 +510,14 @@ def create_candidate(
         "observations": observations,
         "evidence_provenance": provenance,
         "evaluation": evaluation,
+        # This status only indicates that the arithmetic reproduces from the
+        # supplied labels. It does not authenticate those labels or establish
+        # that the underlying outcomes are true.
         "verification_status": "reproduced_improvement"
         if evaluation["result"] == "observed_improvement"
         else "not_supported",
+        "outcome_evidence_status": OUTCOME_EVIDENCE_STATUS,
+        "evaluation_semantics": EVALUATION_SEMANTICS,
         "events": [],
         "policy": _policy(),
     }
@@ -783,9 +794,12 @@ def load_candidate(
     elif schema_version == 2:
         expected_fields = CANDIDATE_FIELDS_V2
         expected_candidate_version = 2
-    elif schema_version == CANDIDATE_SCHEMA_VERSION:
+    elif schema_version == 3:
         expected_fields = CANDIDATE_FIELDS_V3
-        expected_candidate_version = CANDIDATE_VERSION
+        expected_candidate_version = 3
+    elif schema_version == 4:
+        expected_fields = CANDIDATE_FIELDS_V4
+        expected_candidate_version = 4
     else:
         raise LearningError("learning candidate schema version is unsupported")
     if set(record) != expected_fields:
@@ -811,6 +825,13 @@ def load_candidate(
         raise LearningError(
             "learning candidate metadata violates the supported contract"
         )
+    if schema_version >= 4 and (
+        record.get("outcome_evidence_status") != OUTCOME_EVIDENCE_STATUS
+        or record.get("evaluation_semantics") != EVALUATION_SEMANTICS
+    ):
+        raise LearningError(
+            "learning candidate must distinguish reproducible arithmetic from independently verified outcomes"
+        )
     _utc_timestamp(record.get("created_at"), "learning candidate")
     if not hmac.compare_digest(
         str(record.get("integrity_sha256", "")),
@@ -835,7 +856,7 @@ def load_candidate(
     source_dataset_observations: list[dict[str, Any]] = []
     for item in observations:
         expected_observation_fields = OBSERVATION_FIELDS | {"evidence_excerpt_sha256"}
-        if schema_version == 3:
+        if schema_version >= 3:
             expected_observation_fields |= OBSERVATION_EXTRA_FIELDS
         if not isinstance(item, dict) or set(item) != expected_observation_fields:
             raise LearningError("learning candidate contains malformed evidence fields")
@@ -851,7 +872,7 @@ def load_candidate(
             raise LearningError("learning candidate contains altered evidence excerpts")
         source_observations.append({key: item[key] for key in OBSERVATION_FIELDS})
         source_dataset_item = dict(source_observations[-1])
-        if schema_version == 3:
+        if schema_version >= 3:
             artifact_id = item.get("artifact_id")
             locator = item.get("evidence_locator")
             observation_fingerprint = item.get("workload_context_sha256")
@@ -895,7 +916,7 @@ def load_candidate(
         raise LearningError(
             "learning candidate evidence does not match its normalized source data"
         )
-    if schema_version == 3:
+    if schema_version >= 3:
         provenance = record.get("evidence_provenance")
         if not isinstance(provenance, dict) or set(provenance) != {
             "schema_version",
@@ -966,7 +987,7 @@ def load_candidate(
         raise LearningError(
             "source dataset digest does not match the persisted evidence snapshot"
         )
-    if schema_version == 3:
+    if schema_version >= 3:
         quality_gate = record["evidence_provenance"].get("quality_gate")
         if (
             not isinstance(quality_gate, dict)
@@ -1044,7 +1065,14 @@ def transition_candidate(
     note: str = "",
     store_root: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Append a human decision; revocation is the only rollback operation."""
+    """Append a human analysis disposition; acceptance never deploys a policy.
+
+    New v4 candidates explicitly retain unverified outcome-label status. Human
+    acceptance approves only an analysis-only hypothesis based on reproduced
+    descriptive metrics; it is not independent outcome verification, causal
+    evidence, model training, prompt injection, or an authorization change.
+    Revocation is the only rollback operation.
+    """
     if not isinstance(event_type, str) or event_type not in {
         "accepted",
         "rejected",
@@ -1065,7 +1093,7 @@ def transition_candidate(
             or current["verification_status"] != "reproduced_improvement"
         ):
             raise LearningError(
-                "only a proposed candidate with a reproduced improvement may be accepted"
+                "only a proposed candidate with a reproduced improvement in descriptive supplied-label metrics may be accepted"
             )
         if event_type == "rejected" and current["state"] != "proposed":
             raise LearningError("only a proposed candidate may be rejected")

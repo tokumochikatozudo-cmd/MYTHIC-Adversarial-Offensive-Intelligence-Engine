@@ -24,7 +24,7 @@ from typing import Any
 from mythic_defense.normalize import redact_text
 
 from .artex_adapter import ArtexClient, ArtexTaskResult, validate_lab_target
-from .execution_telemetry import record_boundary_event, telemetry_context
+from .execution_telemetry import TelemetryLedger, record_boundary_event, telemetry_context
 from .ollama_client import LocalModelError, chat_local_model, configured_model
 from .orchestrator import _openmythos_route
 from .task_registry import (
@@ -125,10 +125,11 @@ def _plan_root() -> Path:
     return Path(base) / "orchestration" / "plans"
 
 
-def _plan_path(plan_id: str) -> Path:
+def _plan_path(plan_id: str, *, plan_root: str | Path | None = None) -> Path:
     if not PLAN_ID_RE.fullmatch(plan_id):
         raise ValueError("plan ID must be a MYTHIC-generated plan ID")
-    return _plan_root() / f"{plan_id}.json"
+    root = Path(plan_root).expanduser() if plan_root is not None else _plan_root()
+    return root / f"{plan_id}.json"
 
 
 def _dispatch_marker_path(plan_id: str) -> Path:
@@ -172,8 +173,13 @@ def _atomic_write(path: Path, record: dict[str, Any]) -> None:
             pass
 
 
-def _read_record(plan_id: str) -> dict[str, Any]:
-    path = _plan_path(plan_id)
+def _read_record(
+    plan_id: str,
+    *,
+    plan_root: str | Path | None = None,
+    adaptive_store_root: str | Path | None = None,
+) -> dict[str, Any]:
+    path = _plan_path(plan_id, plan_root=plan_root)
     try:
         if path.stat().st_size > MAX_PLAN_BYTES:
             raise OrchestrationError("saved plan exceeds the local size limit")
@@ -297,7 +303,9 @@ def _read_record(plan_id: str) -> dict[str, Any]:
         try:
             from .adaptive_runtime import AdaptiveProfileError, load_profile_by_id
 
-            profile = load_profile_by_id(profile_ref.get("profile_id"))
+            profile = load_profile_by_id(
+                profile_ref.get("profile_id"), store_root=adaptive_store_root
+            )
         except (AdaptiveProfileError, ValueError) as exc:
             raise OrchestrationError(
                 "saved adaptive runtime profile is unavailable or invalid"
@@ -518,6 +526,7 @@ def create_plan(
     evidence_activity_page_size: int | None = None,
     route_fn: Callable[[str], dict[str, Any]] | None = None,
     model_fn: Callable[..., dict[str, Any]] | None = None,
+    telemetry_ledger: TelemetryLedger | None = None,
 ) -> dict[str, Any]:
     """Create a persisted preview. This function never calls ARTEX mutations."""
     from .adaptive_runtime import AdaptiveProfileError, load_active_profile
@@ -601,6 +610,7 @@ def create_plan(
                     operation="intent_classification",
                     outcome="success",
                     duration_ms=round((time.monotonic() - route_started) * 1000),
+                    ledger=telemetry_ledger,
                 )
             except Exception:
                 record_boundary_event(
@@ -609,6 +619,7 @@ def create_plan(
                     operation="intent_classification",
                     outcome="error",
                     duration_ms=round((time.monotonic() - route_started) * 1000),
+                    ledger=telemetry_ledger,
                 )
                 raise
         else:
@@ -683,9 +694,22 @@ def create_plan(
     return record
 
 
-def load_plan(plan_id: str) -> dict[str, Any]:
-    """Read and integrity-check a saved plan without changing its state."""
-    return _read_record(plan_id)
+def load_plan(
+    plan_id: str,
+    *,
+    plan_root: str | Path | None = None,
+    adaptive_store_root: str | Path | None = None,
+) -> dict[str, Any]:
+    """Read and integrity-check a saved plan without changing its state.
+
+    ``plan_root`` supports independently verifying records in an explicitly
+    selected private-data root; when omitted the configured MYTHIC root is used.
+    """
+    return _read_record(
+        plan_id,
+        plan_root=plan_root,
+        adaptive_store_root=adaptive_store_root,
+    )
 
 
 def _acquire_plan_lock(plan_id: str) -> Path:

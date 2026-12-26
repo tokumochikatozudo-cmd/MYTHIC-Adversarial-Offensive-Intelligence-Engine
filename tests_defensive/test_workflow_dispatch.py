@@ -68,10 +68,11 @@ class _FakeArtexClient:
     credential_profile = "operator"
 
     def __init__(
-        self, *, fail_auth=False, fail_create=False, locate_status="verified_task"
+        self, *, fail_auth=False, fail_create=False, locate_status="verified_task", task_id="77"
     ):
         self.fail_auth = fail_auth
         self.fail_create = fail_create
+        self.task_id = str(task_id)
         self.locate_status = locate_status
         self.create_calls = []
         self.verify_calls = []
@@ -95,12 +96,12 @@ class _FakeArtexClient:
             base_url="http://127.0.0.1:8787",
             company_id=51,
             company_name=kwargs["company_name"],
-            task_id="77",
+            task_id=self.task_id,
             task_name=kwargs["name"],
             target=kwargs["target"],
             target_gate=True,
             turbo=False,
-            raw_task={"id": "77"},
+            raw_task={"id": self.task_id},
         )
 
     def verify_local_lab_task_submission(
@@ -144,7 +145,7 @@ class _FakeArtexClient:
         self.locate_calls.append((company_name, task_name, target))
         if self.locate_status == "verified_task":
             verification = self.verify_local_lab_task_submission(
-                task_id="77",
+                task_id=self.task_id,
                 company_id=51,
                 company_name=company_name,
                 task_name=task_name,
@@ -237,6 +238,7 @@ def _reconcile(plan_root, supervisor, workflow, client):
 
 
 def _completion_fixture(tmp_path, workflow, plan, client):
+    task_id = str(getattr(client, "task_id", "77"))
     activity = {
         "seq": 10,
         "worker": "work#1",
@@ -245,16 +247,16 @@ def _completion_fixture(tmp_path, workflow, plan, client):
     }
     client.completion_snapshot = {
         "source": "ARTEX",
-        "task_id": "77",
+        "task_id": task_id,
         "task": {
-            "id": "77",
+            "id": task_id,
             "name": plan["task_name"],
             "company_ids": [51],
             "target_gate": True,
             "turbo": False,
             "status": "done",
         },
-        "outcome": {"task_id": 77, "status": "done"},
+        "outcome": {"task_id": int(task_id), "status": "done"},
         "scope": {"scope": [{"kind": "ip", "value": plan["target"]}]},
         "goals": [{"id": "goal-1", "text": plan["task_goal"]}],
         "completeness": {
@@ -272,7 +274,7 @@ def _completion_fixture(tmp_path, workflow, plan, client):
         "egress": {"audit_written": True, "entries_truncated": False, "entries": []},
     }
     artifact_root = tmp_path / "completion-artifacts"
-    artifact_root.mkdir()
+    artifact_root.mkdir(parents=True, exist_ok=True)
     output_values = [
         (
             "inventory",
@@ -325,7 +327,7 @@ def _completion_fixture(tmp_path, workflow, plan, client):
     manifest = {
         "schema_version": 1,
         "workflow_id": workflow["workflow_id"],
-        "task_id": "77",
+        "task_id": task_id,
         "task_class_id": "service_inventory",
         "task_class_version": 1,
         "outputs": outputs,

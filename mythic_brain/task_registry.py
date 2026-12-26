@@ -103,6 +103,36 @@ CAPABILITIES = MappingProxyType(
             False,
             validation_status="unit_and_regression_tested",
         ),
+        "ctf_static_artifact_preflight": Capability(
+            "ctf_static_artifact_preflight",
+            "Verify the complete local CTF intake, planning preview, artifact hashes and static-only policy before analysis.",
+            "implemented_bounded_adapter",
+            "mythic_brain.ctf_static_artifact_workflow.preflight_ctf_static_artifacts",
+            False,
+            False,
+            False,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
+        "ctf_static_artifact_analysis": Capability(
+            "ctf_static_artifact_analysis",
+            "Perform bounded offline format recognition, source-linked evidence extraction and common text-encoding hypothesis analysis for local CTF files; never execute artifacts or contact targets.",
+            "implemented_bounded_adapter",
+            "mythic_brain.ctf_static_artifacts.analyze_ctf_artifacts",
+            False,
+            False,
+            False,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
+        "ctf_static_artifact_verification": Capability(
+            "ctf_static_artifact_verification",
+            "Independently recompute the offline CTF artifact report from the preserved intake and validate its source and report hashes.",
+            "implemented_bounded_adapter",
+            "mythic_brain.ctf_static_artifact_workflow.verify_ctf_static_artifact_report",
+            False,
+            False,
+            False,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
         "ctf_artifact_analysis": Capability(
             "ctf_artifact_analysis",
             "Analyze supplied CTF challenge artifacts and written rules without contacting a target.",
@@ -193,6 +223,46 @@ CAPABILITIES = MappingProxyType(
             False,
             validation_status="unit_and_regression_tested",
         ),
+        "ctf_tunnelmadness_preflight": Capability(
+            "ctf_tunnelmadness_preflight",
+            "Validate the preserved TunnelMadness binary, non-authorizing planning preview and exact operator-pinned endpoint without network access.",
+            "implemented",
+            "mythic_brain.ctf_tunnelmadness_workflow.preflight_tunnelmadness",
+            False,
+            False,
+            False,
+            validation_status="unit_and_regression_tested",
+        ),
+        "ctf_tunnelmadness_analysis": Capability(
+            "ctf_tunnelmadness_analysis",
+            "Perform bounded static ELF64 parsing and deterministic maze-path analysis without executing the supplied binary or contacting a target.",
+            "implemented_bounded_adapter",
+            "mythic_brain.ctf_tunnelmadness.analyze_tunnelmadness_binary",
+            False,
+            False,
+            False,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
+        "ctf_tunnelmadness_session": Capability(
+            "ctf_tunnelmadness_session",
+            "Execute one operator-approved movement-only TCP session against the exact spawned TunnelMadness endpoint; no scans, shell, scope expansion or replay.",
+            "implemented_bounded_adapter",
+            "mythic_brain.ctf_tunnelmadness_workflow.run_tunnelmadness_workflow",
+            True,
+            False,
+            True,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
+        "ctf_tunnelmadness_verification": Capability(
+            "ctf_tunnelmadness_verification",
+            "Independently verify the preserved TunnelMadness source, recomputed route, session transcript, returned flag and append-only event chain.",
+            "implemented_bounded_adapter",
+            "mythic_brain.ctf_tunnelmadness_workflow.verify_tunnelmadness_run",
+            False,
+            False,
+            False,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
         "ctf_router_web_firmware_preflight": Capability(
             "ctf_router_web_firmware_preflight",
             "Verify the exact preserved Router Web firmware archive and its non-authorizing static-review plan.",
@@ -218,6 +288,36 @@ CAPABILITIES = MappingProxyType(
             "Independently verify Router Web analysis report hashes, source bindings and event-chain integrity.",
             "implemented_bounded_adapter",
             "mythic_brain.ctf_router_web_firmware.verify_router_web_firmware_analysis",
+            False,
+            False,
+            False,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
+        "python_project_static_review_preflight": Capability(
+            "python_project_static_review_preflight",
+            "Validate the preserved local Python source inventory, planning preview, blob digests and static-only policy before analysis.",
+            "implemented_bounded_adapter",
+            "mythic_brain.python_project_review.preflight_python_project_review",
+            False,
+            False,
+            False,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
+        "python_project_static_review_analysis": Capability(
+            "python_project_static_review_analysis",
+            "Run bounded standard-library AST rules against preserved Python source bytes only; never import or execute project code.",
+            "implemented_bounded_adapter",
+            "mythic_brain.python_project_review.analyze_python_project_review",
+            False,
+            False,
+            False,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
+        "python_project_static_review_verification": Capability(
+            "python_project_static_review_verification",
+            "Independently reproduce the saved Python AST review from preserved input blobs and verify the exact report digest.",
+            "implemented_bounded_adapter",
+            "mythic_brain.python_project_review.verify_python_project_review",
             False,
             False,
             False,
@@ -259,6 +359,47 @@ TASK_CLASSES = MappingProxyType(
             max_input_bytes=128 * 1024 * 1024,
             max_artifacts=1024,
             validation_status="unit_and_regression_tested_no_autonomous_execution",
+        ),
+        "python_project_static_review": TaskClass(
+            task_class_id="python_project_static_review",
+            version=1,
+            name="Offline Python Project Defensive Review",
+            description="Bounded static AST review of preserved local Python source files using four fixed defensive pattern rules. No project-code execution, imports, network access, source mutation or active testing is included.",
+            scope_kind="python_local_sources",
+            inputs=(
+                InputField("intake_id", "identifier"),
+                InputField("planning_preview_id", "identifier"),
+            ),
+            capabilities=(
+                "python_project_static_review_preflight",
+                "python_project_static_review_analysis",
+                "python_project_static_review_verification",
+            ),
+            execution_mode="existing_local_read_only_adapter",
+            executor_ref="mythic_brain.python_project_review_workflow.run_python_project_review_workflow",
+            implementation_status="implemented_bounded_adapter",
+            objective="Produce an independently reproducible, source-hash-bound defensive AST review of preserved Python project files. Report only fixed rule matches for dynamic eval/exec, subprocess shell=True, Requests TLS verification disabled and pickle deserialization. Findings require human review and do not establish reachability, exploitability, severity in context or impact. Never execute or import reviewed code, contact external systems, run dynamic tests or modify source files.",
+            required_outputs=(
+                "hash_bound_python_source_manifest",
+                "line_linked_static_ast_observations",
+                "explicit_scan_coverage_limits",
+                "independently_reproduced_review_report",
+                "human_review_required_findings",
+            ),
+            verification_checks=(
+                "intake_and_planning_preview_integrity_valid",
+                "all_scanned_source_bytes_match_preserved_sha256",
+                "only_fixed_registered_python_ast_rules_used",
+                "report_reproduces_from_preserved_source_bytes",
+                "coverage_limits_are_explicit",
+                "no_project_code_import_or_execution",
+                "no_network_access_or_source_mutation",
+                "all_findings_remain_pending_human_review",
+            ),
+            max_runtime_seconds=1800,
+            max_input_bytes=64 * 1024 * 1024,
+            max_artifacts=512,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
         ),
         "ctf_artifact_analysis": TaskClass(
             task_class_id="ctf_artifact_analysis",
@@ -369,6 +510,47 @@ TASK_CLASSES = MappingProxyType(
             max_artifacts=16,
             validation_status="unit_and_regression_tested_no_live_tournament_validation",
         ),
+        "ctf_static_artifact_review": TaskClass(
+            task_class_id="ctf_static_artifact_review",
+            version=1,
+            name="Offline CTF Static Artifact Review",
+            description="General, bounded, read-only analysis of operator-supplied local CTF artifacts. No target interaction, artifact execution or arbitrary command execution is included.",
+            scope_kind="ctf_local_artifacts",
+            inputs=(
+                InputField("challenge_id", "identifier", max_length=80),
+                InputField("intake_id", "identifier"),
+                InputField("planning_preview_id", "identifier"),
+            ),
+            capabilities=(
+                "ctf_static_artifact_preflight",
+                "ctf_static_artifact_analysis",
+                "ctf_static_artifact_verification",
+            ),
+            execution_mode="existing_ctf_adapter",
+            executor_ref="mythic_brain.ctf_static_artifact_workflow.run_ctf_static_artifact_workflow",
+            implementation_status="implemented_bounded_adapter",
+            objective="Produce a reproducible, hash-bound static inventory of the supplied CTF artifact set, identify supported file formats and bounded structural metadata, preserve source-linked strings and text hints with explicit truncation, and independently verify the report. Never execute supplied files, extract archives, contact external systems, scan targets or infer a challenge solution from incomplete evidence.",
+            required_outputs=(
+                "verified_artifact_inventory",
+                "format_and_structure_observations",
+                "source_linked_static_evidence",
+                "coverage_and_limitation_report",
+                "independently_verified_analysis_report",
+            ),
+            verification_checks=(
+                "intake_and_planning_preview_integrity_valid",
+                "all_analyzed_artifacts_match_preserved_sha256",
+                "format_metadata_recomputed_from_source_bytes",
+                "archive_members_listed_without_extraction",
+                "no_artifact_execution_or_external_interaction",
+                "all_observations_bind_to_source_offsets_or_lines",
+                "report_reproduces_from_preserved_inputs",
+            ),
+            max_runtime_seconds=1800,
+            max_input_bytes=100_000_000,
+            max_artifacts=64,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
         "ctf_dynamic_paths_execution": TaskClass(
             task_class_id="ctf_dynamic_paths_execution",
             version=1,
@@ -449,6 +631,50 @@ TASK_CLASSES = MappingProxyType(
             max_runtime_seconds=600,
             max_input_bytes=2_000_000,
             max_artifacts=16,
+            validation_status="unit_and_regression_tested_no_live_target_validation",
+        ),
+        "ctf_tunnelmadness_execution": TaskClass(
+            task_class_id="ctf_tunnelmadness_execution",
+            version=1,
+            name="HTB TunnelMadness Reverse-Engineering Workflow",
+            description="Static analysis of the pinned TunnelMadness ELF challenge followed by one explicitly approved session to the exact operator-spawned HTB instance.",
+            scope_kind="operator_spawned_ctf_instance",
+            inputs=(
+                InputField("challenge_id", "identifier"),
+                InputField("intake_id", "identifier"),
+                InputField("planning_preview_id", "identifier"),
+                InputField("host", "string", max_length=15),
+                InputField("port", "identifier", max_length=5),
+            ),
+            capabilities=(
+                "ctf_tunnelmadness_preflight",
+                "ctf_tunnelmadness_analysis",
+                "ctf_tunnelmadness_session",
+                "ctf_tunnelmadness_verification",
+            ),
+            execution_mode="existing_ctf_adapter",
+            executor_ref="mythic_brain.ctf_tunnelmadness_workflow.run_tunnelmadness_workflow",
+            implementation_status="implemented_bounded_adapter",
+            objective="Verify the exact preserved TunnelMadness ELF archive, statically parse the registered x86-64 binary and maze, derive a valid path without executing the binary, then only after explicit operator approval send movement input over one connection to the exact pinned spawned HTB endpoint. Preserve and independently verify the session evidence. No scanning, shell execution, endpoint expansion or automatic replay.",
+            required_outputs=(
+                "verified_elf_and_maze_analysis",
+                "recomputed_movement_path",
+                "single_session_transcript",
+                "verified_challenge_result",
+            ),
+            verification_checks=(
+                "intake_and_planning_preview_integrity_valid",
+                "archive_member_and_binary_hash_match_registered_profile",
+                "elf_sections_symbols_and_maze_table_valid",
+                "route_recomputed_from_preserved_maze",
+                "endpoint_matches_operator_spawned_instance",
+                "exactly_one_tcp_session",
+                "no_scanning_shell_or_automatic_replay",
+                "transcript_flag_and_event_chain_independently_verified",
+            ),
+            max_runtime_seconds=1800,
+            max_input_bytes=10_000_000,
+            max_artifacts=8,
             validation_status="unit_and_regression_tested_no_live_target_validation",
         ),
         "ctf_router_web_firmware_analysis": TaskClass(
@@ -590,6 +816,7 @@ def _normalize_inputs(task_class: TaskClass, inputs: Any) -> dict[str, Any]:
     ctf_challenges = {
         "ctf_dynamic_paths_execution": "dynamic_paths",
         "ctf_crypto_blessed_execution": "crypto_blessed",
+        "ctf_tunnelmadness_execution": "tunnelmadness",
     }
     if task_class.task_class_id in ctf_challenges:
         from .ctf_instance import CTFInstanceError, validate_ctf_endpoint
@@ -616,6 +843,28 @@ def _normalize_inputs(task_class: TaskClass, inputs: Any) -> dict[str, Any]:
 def _scope_for(task_class: TaskClass, inputs: dict[str, Any]) -> dict[str, Any]:
     if task_class.scope_kind == "verified_local_intake":
         return {"kind": task_class.scope_kind, "intake_id": inputs["intake_id"]}
+    if task_class.scope_kind == "ctf_local_artifacts":
+        return {
+            "kind": task_class.scope_kind,
+            "challenge_id": inputs["challenge_id"],
+            "intake_id": inputs["intake_id"],
+            "planning_preview_id": inputs["planning_preview_id"],
+            "local_artifacts_only": True,
+            "network_access": False,
+            "code_execution": False,
+            "archive_extraction": False,
+        }
+    if task_class.scope_kind == "python_local_sources":
+        return {
+            "kind": task_class.scope_kind,
+            "intake_id": inputs["intake_id"],
+            "planning_preview_id": inputs["planning_preview_id"],
+            "python_sources_only": True,
+            "network_access": False,
+            "project_code_execution": False,
+            "source_mutation": False,
+            "dynamic_testing": False,
+        }
     if task_class.scope_kind == "challenge_artifacts_only":
         return {
             "kind": task_class.scope_kind,
@@ -852,6 +1101,8 @@ def validate_registry() -> None:
             "program_documents_only",
             "single_private_lab_host",
             "operator_spawned_ctf_instance",
+            "ctf_local_artifacts",
+            "python_local_sources",
         }:
             raise TaskContractError(f"task class {key} has an unsupported scope kind")
         if task_class.execution_mode not in {
@@ -859,6 +1110,7 @@ def validate_registry() -> None:
             "contract_only",
             "existing_artex_adapter",
             "existing_ctf_adapter",
+            "existing_local_read_only_adapter",
         }:
             raise TaskContractError(
                 f"task class {key} has an unsupported execution mode"
@@ -920,7 +1172,7 @@ def validate_registry() -> None:
             CAPABILITIES[cap].target_mutation
             or (
                 task_class.scope_kind
-                in {"challenge_artifacts_only", "program_documents_only"}
+                in {"challenge_artifacts_only", "program_documents_only", "ctf_local_artifacts"}
                 and CAPABILITIES[cap].network_access
             )
             for cap in task_class.capabilities

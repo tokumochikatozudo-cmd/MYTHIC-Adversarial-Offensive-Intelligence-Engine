@@ -23,6 +23,16 @@ from statistics import median
 from typing import Any
 
 PROFILE_SCHEMA_VERSION = 1
+BENCHMARK_SCHEMA_VERSION = 2
+CANDIDATE_SCHEMA_VERSION = 2
+BENCHMARK_MEASUREMENT_SEMANTICS = "verified_boundary_telemetry_sum_v1"
+REQUIRED_BENCHMARK_BOUNDARIES = {
+    "openmythos_route": "OpenMythos",
+    "nariq_inference": "nariq",
+    "artex_http": "ARTEX",
+    "evidence_retrieval": "ARTEX",
+    "completion_verifier": "MYTHIC",
+}
 DEFAULT_PROFILE_ID = "baseline-v1"
 DEFAULT_SETTINGS = {
     "model_timeout_seconds": 900,
@@ -477,14 +487,364 @@ def load_profile_by_id(
     return _profile_from_file(root, profile_id)
 
 
+def _parse_aware_timestamp(value: Any, label: str) -> datetime:
+    if not isinstance(value, str):
+        raise AdaptiveProfileError(f"{label} timestamp is malformed")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise AdaptiveProfileError(f"{label} timestamp is malformed") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise AdaptiveProfileError(f"{label} timestamp must include a timezone")
+    return parsed.astimezone(UTC)
+
+
+def _verified_completion_source(
+    workflow_id: str,
+    report_digest: str,
+    *,
+    evidence_root: Path,
+    workflow_store: Any,
+    expected_baseline: dict[str, Any],
+    expected_candidate_settings: dict[str, int],
+    plan_root: Path,
+    adaptive_store_root: Path,
+) -> tuple[dict[str, Any], dict[str, Any], str, str]:
+    """Load a report only when its exact digest is attested by the workflow log."""
+    from .unified_orchestrator import load_plan
+
+    report_path = evidence_root / workflow_id / f"{report_digest}.json"
+    report = _read_json(report_path)
+    supplied = report.get("report_sha256")
+    unsigned = {key: value for key, value in report.items() if key != "report_sha256"}
+    if (
+        not isinstance(supplied, str)
+        or not hmac.compare_digest(supplied, _digest(unsigned))
+        or supplied != report_digest
+        or report.get("workflow_id") != workflow_id
+        or report.get("status") != "completed_verified"
+        or report.get("verifier_id") != "mythic.service_inventory_completion.v1"
+        or report.get("verification_level") != "deterministic_contract_scope_and_provenance"
+        or report.get("human_review_required") is not True
+        or report.get("source_claims_are_not_truth") is not True
+        or not isinstance(report.get("checks"), list)
+        or not report["checks"]
+        or any(not isinstance(check, dict) or check.get("passed") is not True for check in report["checks"])
+    ):
+        raise AdaptiveProfileError(
+            "benchmark report is not an intact, fully passing registered-verifier result"
+        )
+
+    try:
+        workflow = workflow_store.get_workflow(workflow_id)
+        events = workflow_store.events(workflow_id)
+        binding = workflow_store.dispatch_binding(workflow_id)
+        dispatch_receipt = workflow_store.step_receipt(workflow_id, "dispatch")
+    except Exception as exc:
+        raise AdaptiveProfileError(
+            "benchmark source workflow is missing or its event chain cannot be verified"
+        ) from exc
+    attestations = [
+        item for item in events if item.get("event_type") == "completion_verification_recorded"
+    ]
+    handoffs = [
+        item for item in events
+        if item.get("event_type") == "component_handoff_recorded"
+        and isinstance(item.get("payload"), dict)
+        and item["payload"].get("source_component") == "completion_verifier"
+        and item["payload"].get("destination_component") == "evidence_ledger"
+        and item["payload"].get("artifact_kind") == "verified_completion_report"
+    ]
+    if (
+        workflow.get("state") != "completed"
+        or workflow.get("task_class") != "service_inventory"
+        or workflow.get("event_chain_valid") is not True
+        or binding is None
+        or not isinstance(dispatch_receipt, dict)
+        or len(attestations) != 1
+        or len(handoffs) != 1
+    ):
+        raise AdaptiveProfileError(
+            "benchmark report is not anchored to one completed, attested ARTEX workflow"
+        )
+    attestation = attestations[0]
+    attestation_payload = attestation.get("payload")
+    handoff_payload = handoffs[0].get("payload")
+    required_attestation = {
+        "schema_version": 1,
+        "report_sha256": report_digest,
+        "report_status": "completed_verified",
+        "verifier_id": "mythic.service_inventory_completion.v1",
+        "task_id": report.get("task_id"),
+        "task_class_id": "service_inventory",
+        "task_class_version": 1,
+        "plan_id": binding.get("plan_id"),
+        "plan_approval_digest": binding.get("plan_approval_digest"),
+        # The completion verifier hashes the normalized ARTEX asset scope,
+        # whereas the supervisor hashes the broader task-contract scope.
+        # Reconstruct the former from the immutable target in the dispatch
+        # binding; never compare these two different scope schemas directly.
+        "scope_sha256": _digest([{"kind": "ip", "value": binding.get("target")}]),
+        "goal_sha256": dispatch_receipt.get("goal_sha256"),
+    }
+    if (
+        attestation_payload != required_attestation
+        or not isinstance(handoff_payload, dict)
+        or handoff_payload.get("artifact_sha256") != report_digest
+        or handoff_payload.get("trust_state") != "independently_verified"
+        or handoff_payload.get("artifact_kind") != "verified_completion_report"
+        or handoff_payload.get("schema_version") != 1
+        or report.get("task_id") != dispatch_receipt.get("task_id")
+        or report.get("plan_id") != binding.get("plan_id")
+        or report.get("plan_approval_digest") != binding.get("plan_approval_digest")
+        or report.get("task_class_id") != workflow.get("task_class")
+        or report.get("task_class_version") != 1
+        or report.get("scope_sha256") != _digest([{"kind": "ip", "value": binding.get("target")}])
+        or report.get("goal_sha256") != dispatch_receipt.get("goal_sha256")
+    ):
+        raise AdaptiveProfileError(
+            "completion report, workflow attestation, evidence handoff and ARTEX receipt disagree"
+        )
+
+    try:
+        plan = load_plan(
+            str(binding["plan_id"]),
+            plan_root=plan_root,
+            adaptive_store_root=adaptive_store_root,
+        )
+        contract = workflow_store.task_contract(workflow_id)
+    except Exception as exc:
+        raise AdaptiveProfileError(
+            "benchmark source plan or immutable task contract cannot be revalidated"
+        ) from exc
+    plan_artex = plan.get("artex")
+    runtime = plan.get("adaptive_runtime_profile")
+    if (
+        plan.get("state") != "submitted"
+        or plan.get("approval_digest") != binding.get("plan_approval_digest")
+        or not isinstance(plan_artex, dict)
+        or str(plan_artex.get("task_id")) != report.get("task_id")
+        or plan.get("target") != binding.get("target")
+        or plan.get("task_name") != binding.get("task_name")
+        or _digest(contract) != _digest(plan.get("task_contract", {}))
+        or not isinstance(runtime, dict)
+    ):
+        raise AdaptiveProfileError(
+            "benchmark source plan is not the same submitted plan bound to the workflow"
+        )
+    if (
+        report.get("runtime_profile_id") != expected_baseline.get("profile_id")
+        or report.get("runtime_profile_sha256") != expected_baseline.get("profile_sha256")
+        or runtime.get("profile_id") != expected_baseline.get("profile_id")
+        or runtime.get("profile_sha256") != expected_baseline.get("profile_sha256")
+    ):
+        raise AdaptiveProfileError(
+            "benchmark source was not created from the declared baseline profile"
+        )
+    observed_settings = report.get("runtime_settings")
+    if observed_settings != expected_baseline["settings"] and observed_settings != expected_candidate_settings:
+        raise AdaptiveProfileError(
+            "benchmark source runtime settings differ from the baseline/candidate pair"
+        )
+    if runtime.get("effective_settings") != observed_settings:
+        raise AdaptiveProfileError(
+            "persisted plan settings do not match the completion report"
+        )
+    if observed_settings == expected_baseline["settings"]:
+        label = "baseline"
+    elif report.get("runtime_settings") == expected_candidate_settings:
+        label = "candidate"
+    else:
+        raise AdaptiveProfileError(
+            "benchmark source does not use either exact paired runtime configuration"
+        )
+
+    contract_scope = contract.get("scope")
+    if (
+        not isinstance(contract_scope, dict)
+        or contract_scope.get("kind") != "single_private_lab_host"
+        or contract_scope.get("target") != binding.get("target")
+    ):
+        raise AdaptiveProfileError(
+            "benchmark source workflow scope is not the fixed single-host service-inventory profile"
+        )
+    identity = (
+        report.get("task_class_id"),
+        report.get("task_class_version"),
+        report.get("goal_sha256"),
+        report.get("scope_sha256"),
+    )
+    if (
+        not isinstance(identity[0], str)
+        or type(identity[1]) is not int
+        or any(not isinstance(value, str) or not DIGEST_RE.fullmatch(value) for value in identity[2:])
+    ):
+        raise AdaptiveProfileError("completion report task identity fingerprints are malformed")
+    try:
+        attested_at = _parse_aware_timestamp(attestation.get("event_at"), "workflow attestation")
+        report_created_at = _parse_aware_timestamp(report.get("created_at"), "completion report")
+        plan_created_at = _parse_aware_timestamp(plan.get("created_at"), "plan")
+    except AdaptiveProfileError:
+        raise
+    if report_created_at > attested_at or plan_created_at > attested_at:
+        raise AdaptiveProfileError("completion report or plan timestamp follows its workflow attestation")
+
+    return (
+        report,
+        {
+            "workflow": workflow,
+            "binding": binding,
+            "dispatch_receipt": dispatch_receipt,
+            "plan": plan,
+            "attestation": attestation,
+            "handoff": handoffs[0],
+            "attested_at": attested_at,
+            "report_created_at": report_created_at,
+            "plan_created_at": plan_created_at,
+            "runtime_label": label,
+            "identity": identity,
+        },
+        str(report.get("task_id")),
+        str(binding.get("plan_id")),
+    )
+
+
+def _derive_verified_boundary_metrics(
+    workflow_id: str,
+    plan_id: str,
+    task_id: str,
+    *,
+    attested_at: datetime,
+    report_created_at: datetime,
+    plan_created_at: datetime,
+    telemetry_events: list[dict[str, Any]],
+) -> dict[str, Any]:
+    selected: dict[str, list[dict[str, Any]]] = {
+        boundary: [] for boundary in REQUIRED_BENCHMARK_BOUNDARIES
+    }
+    event_ids: set[str] = set()
+    for event in telemetry_events:
+        if not isinstance(event, dict):
+            raise AdaptiveProfileError("verified telemetry ledger contains a malformed event")
+        boundary = event.get("boundary")
+        if boundary not in REQUIRED_BENCHMARK_BOUNDARIES:
+            continue
+        if event.get("provider") != REQUIRED_BENCHMARK_BOUNDARIES[boundary]:
+            continue
+        identity = event.get("identity")
+        if not isinstance(identity, dict) or identity.get("plan_id") != plan_id:
+            continue
+        if boundary in {"openmythos_route", "nariq_inference"}:
+            if identity.get("workflow_id") not in {None, workflow_id}:
+                continue
+            if identity.get("task_id") not in {None, task_id}:
+                continue
+        elif (
+            identity.get("workflow_id") != workflow_id
+            or identity.get("task_id") != task_id
+            or identity.get("task_class_id") != "service_inventory"
+        ):
+            continue
+        if identity.get("task_class_id") not in {None, "service_inventory"}:
+            continue
+        if event.get("outcome") not in {"success", "error"}:
+            raise AdaptiveProfileError("benchmark telemetry outcome is not recognized")
+        duration = event.get("duration_ms")
+        if type(duration) is not int or not 1 <= duration <= 86_400_000:
+            raise AdaptiveProfileError("benchmark telemetry duration is invalid")
+        try:
+            captured_at = _parse_aware_timestamp(event.get("captured_at"), "telemetry")
+        except AdaptiveProfileError:
+            raise
+        planning_boundary = boundary in {"openmythos_route", "nariq_inference"}
+        # The plan ID is allocated before OpenMythos/NariQ run, and both
+        # telemetry emitters inherit that ID through telemetry_context. Those
+        # observations therefore legitimately predate the finalized plan
+        # record's created_at timestamp. All workflow-stage observations must
+        # still fall after plan creation; every selected event must precede
+        # the completion attestation, and verifier telemetry must follow the
+        # persisted completion report.
+        if (
+            (not planning_boundary and captured_at < plan_created_at)
+            or captured_at > attested_at
+            or (boundary == "completion_verifier" and captured_at < report_created_at)
+        ):
+            continue
+        if event.get("event_id") in event_ids:
+            raise AdaptiveProfileError("benchmark telemetry contains duplicate selected event IDs")
+        event_id = event.get("event_id")
+        event_hash = event.get("event_sha256")
+        if (
+            not isinstance(event_id, str)
+            or not re.fullmatch(r"tev-[0-9a-f]{32}", event_id)
+            or not isinstance(event_hash, str)
+            or not DIGEST_RE.fullmatch(event_hash)
+        ):
+            raise AdaptiveProfileError("benchmark telemetry event identity or hash is malformed")
+        event_ids.add(event_id)
+        selected[boundary].append(event)
+
+    missing = [
+        boundary for boundary, items in selected.items()
+        if not any(item.get("outcome") == "success" for item in items)
+    ]
+    if missing:
+        raise AdaptiveProfileError(
+            "benchmark source lacks a successful telemetry observation for: " + ", ".join(missing)
+        )
+    per_boundary: dict[str, dict[str, int]] = {}
+    total_duration = 0
+    total_errors = 0
+    source_hashes: list[str] = []
+    for boundary, items in sorted(selected.items()):
+        duration = sum(item["duration_ms"] for item in items)
+        errors = sum(item["outcome"] == "error" for item in items)
+        successes = sum(item["outcome"] == "success" for item in items)
+        if duration > 86_400_000:
+            raise AdaptiveProfileError("summed benchmark boundary duration exceeds 24 hours")
+        per_boundary[boundary] = {
+            "observations": len(items),
+            "success_observations": successes,
+            "error_observations": errors,
+            "duration_ms": duration,
+        }
+        total_duration += duration
+        total_errors += errors
+        source_hashes.extend(item["event_sha256"] for item in items)
+    if total_duration <= 0 or total_duration > 86_400_000:
+        raise AdaptiveProfileError("summed verified benchmark duration is outside its bounds")
+    return {
+        "workflow_id": workflow_id,
+        "plan_id": plan_id,
+        "task_id": task_id,
+        "boundary_duration_ms": total_duration,
+        "error_events": total_errors,
+        "telemetry_event_count": len(event_ids),
+        "boundaries": per_boundary,
+        "telemetry_event_sha256": sorted(source_hashes),
+    }
+
+
 def build_benchmark_report(
     proposed_settings: dict[str, Any],
     measurements: list[dict[str, Any]],
     *,
     baseline_profile: dict[str, Any] | None = None,
     evidence_root: str | Path | None = None,
+    workflow_db_path: str | Path | None = None,
+    telemetry_path: str | Path | None = None,
+    plan_root: str | Path | None = None,
+    adaptive_store_root: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Evaluate paired baseline/candidate runs using intact completion reports."""
+    """Build paired measurements from attested workflows and verified telemetry.
+
+    Input cases contain identities and report digests only. Latency and error
+    counts are recomputed from the append-only telemetry ledger and are never
+    accepted from the caller.
+    """
+    from .execution_telemetry import TelemetryError, TelemetryLedger
+    from .workflow_supervisor import WorkflowError, WorkflowSupervisor
+
     settings = _normalize_settings(proposed_settings)
     baseline = baseline_profile or load_active_profile()
     if (
@@ -503,193 +863,173 @@ def build_benchmark_report(
     if not hmac.compare_digest(baseline["profile_sha256"], _digest(baseline_unsigned)):
         raise AdaptiveProfileError("baseline profile failed integrity validation")
     if settings == baseline.get("settings"):
-        raise AdaptiveProfileError(
-            "candidate settings are identical to the active baseline"
-        )
+        raise AdaptiveProfileError("candidate settings are identical to the active baseline")
+    if not isinstance(measurements, list) or not MIN_BENCHMARK_CASES <= len(measurements) <= 100:
+        raise AdaptiveProfileError("between five and 100 paired benchmark cases are required")
+
+    evidence_path = (
+        Path(evidence_root).expanduser()
+        if evidence_root is not None
+        else private_data_root() / "completion-verification"
+    )
+    if _has_link_component(evidence_path):
+        raise AdaptiveProfileError("completion evidence root contains a symlink or junction")
+    private_root = evidence_path.parent
+    selected_workflow_path = (
+        Path(workflow_db_path).expanduser()
+        if workflow_db_path is not None
+        else private_root / "orchestration" / "workflows.sqlite3"
+    )
+    selected_telemetry_path = (
+        Path(telemetry_path).expanduser()
+        if telemetry_path is not None
+        else private_root / "orchestration" / "execution-telemetry.sqlite3"
+    )
+    selected_plan_root = (
+        Path(plan_root).expanduser()
+        if plan_root is not None
+        else private_root / "orchestration" / "plans"
+    )
+    selected_adaptive_store_root = (
+        Path(adaptive_store_root).expanduser()
+        if adaptive_store_root is not None
+        else private_root / "adaptive-runtime"
+    )
     if (
-        not isinstance(measurements, list)
-        or not MIN_BENCHMARK_CASES <= len(measurements) <= 100
+        _has_link_component(selected_workflow_path)
+        or _has_link_component(selected_telemetry_path)
+        or _has_link_component(selected_plan_root)
+        or _has_link_component(selected_adaptive_store_root)
     ):
-        raise AdaptiveProfileError(
-            "between five and 100 paired benchmark cases are required"
-        )
-    task_ids: set[str] = set()
+        raise AdaptiveProfileError("benchmark workflow or telemetry database path contains a symlink or junction")
+    try:
+        workflow_store = WorkflowSupervisor(selected_workflow_path)
+        telemetry_events = TelemetryLedger(selected_telemetry_path).read_verified(limit=10000)
+    except (WorkflowError, TelemetryError, OSError, ValueError) as exc:
+        raise AdaptiveProfileError("benchmark source workflow or telemetry ledger failed verification") from exc
+
     workflow_ids: set[str] = set()
-    source_digests: set[str] = set()
+    source_report_digests: set[str] = set()
     case_ids: set[str] = set()
+    observed_cases: list[dict[str, Any]] = []
+    source_telemetry_hashes: set[str] = set()
+    source_workflow_hashes: set[str] = set()
+    cohort_identity: tuple[str, int, str, str] | None = None
     baseline_latencies: list[int] = []
     candidate_latencies: list[int] = []
-    baseline_errors = 0
-    candidate_errors = 0
+    baseline_error_events = 0
+    candidate_error_events = 0
     regressions: list[str] = []
-    cohort_identity: tuple[str, int, str, str] | None = None
-    if evidence_root is None:
-        base = private_data_root()
-        evidence_path = base / "completion-verification"
-    else:
-        evidence_path = Path(evidence_root).expanduser()
-    if _has_link_component(evidence_path):
-        raise AdaptiveProfileError(
-            "completion evidence root contains a symlink or junction"
-        )
+
     for item in measurements:
         if not isinstance(item, dict) or set(item) != {
             "case_id",
             "baseline_workflow_id",
-            "baseline_task_id",
             "baseline_report_sha256",
-            "baseline_latency_ms",
-            "baseline_errors",
             "candidate_workflow_id",
-            "candidate_task_id",
             "candidate_report_sha256",
-            "candidate_latency_ms",
-            "candidate_errors",
         }:
-            raise AdaptiveProfileError("benchmark measurement fields are malformed")
-        case_id = item.get("case_id")
-        if (
-            not isinstance(case_id, str)
-            or not case_id.strip()
-            or len(case_id) > 64
-            or case_id in case_ids
-        ):
             raise AdaptiveProfileError(
-                "benchmark case IDs must be non-empty and unique"
+                "benchmark cases may contain only unique IDs, workflow IDs and completion-report digests"
             )
+        case_id = item.get("case_id")
+        if not isinstance(case_id, str) or not case_id.strip() or len(case_id) > 64 or case_id in case_ids:
+            raise AdaptiveProfileError("benchmark case IDs must be non-empty and unique")
         case_ids.add(case_id)
-
-        pair: dict[str, dict[str, Any]] = {}
+        pair: dict[str, Any] = {}
         for label in ("baseline", "candidate"):
             workflow_id = item.get(f"{label}_workflow_id")
-            task_id = item.get(f"{label}_task_id")
             digest = item.get(f"{label}_report_sha256")
             if (
                 not isinstance(workflow_id, str)
                 or not WORKFLOW_ID_RE.fullmatch(workflow_id)
                 or workflow_id in workflow_ids
-                or not isinstance(task_id, str)
-                or not ARTEX_TASK_ID_RE.fullmatch(task_id)
-                or task_id in task_ids
                 or not isinstance(digest, str)
                 or not DIGEST_RE.fullmatch(digest)
-                or digest in source_digests
+                or digest in source_report_digests
             ):
-                raise AdaptiveProfileError(
-                    "paired benchmark workflow/task/report identities must be valid and unique"
-                )
+                raise AdaptiveProfileError("paired benchmark workflow/report identities must be valid and unique")
             workflow_ids.add(workflow_id)
-            task_ids.add(task_id)
-            source_digests.add(digest)
-            report_path = evidence_path / workflow_id / f"{digest}.json"
-            source_report = _read_json(report_path)
-            source_digest = source_report.get("report_sha256")
-            source_unsigned = {
-                key: value
-                for key, value in source_report.items()
-                if key != "report_sha256"
-            }
-            checks = source_report.get("checks")
-            if (
-                not isinstance(source_digest, str)
-                or not hmac.compare_digest(source_digest, _digest(source_unsigned))
-                or source_digest != digest
-                or source_report.get("workflow_id") != workflow_id
-                or source_report.get("task_id") != task_id
-                or source_report.get("status") != "completed_verified"
-                or source_report.get("verification_level")
-                != "deterministic_contract_scope_and_provenance"
-                or source_report.get("human_review_required") is not True
-                or source_report.get("source_claims_are_not_truth") is not True
-                or not isinstance(checks, list)
-                or not checks
-                or any(
-                    not isinstance(check, dict) or check.get("passed") is not True
-                    for check in checks
+            source_report_digests.add(digest)
+            try:
+                report, source, task_id, plan_id = _verified_completion_source(
+                    workflow_id,
+                    digest,
+                    evidence_root=evidence_path,
+                    workflow_store=workflow_store,
+                    expected_baseline=baseline,
+                    expected_candidate_settings=settings,
+                    plan_root=selected_plan_root,
+                    adaptive_store_root=selected_adaptive_store_root,
                 )
-            ):
-                raise AdaptiveProfileError(
-                    "benchmark source must be an intact completed_verified report with all checks passing"
-                )
-            identity = (
-                source_report.get("task_class_id"),
-                source_report.get("task_class_version"),
-                source_report.get("goal_sha256"),
-                source_report.get("scope_sha256"),
-            )
-            if (
-                not isinstance(identity[0], str)
-                or type(identity[1]) is not int
-                or not isinstance(identity[2], str)
-                or not DIGEST_RE.fullmatch(identity[2])
-                or not isinstance(identity[3], str)
-                or not DIGEST_RE.fullmatch(identity[3])
-            ):
-                raise AdaptiveProfileError(
-                    "completion report lacks comparable task identity fingerprints"
-                )
-            expected_runtime_settings = (
-                baseline["settings"] if label == "baseline" else settings
-            )
-            if (
-                source_report.get("runtime_profile_id") != baseline["profile_id"]
-                or source_report.get("runtime_profile_sha256")
-                != baseline["profile_sha256"]
-                or source_report.get("runtime_settings") != expected_runtime_settings
-            ):
-                raise AdaptiveProfileError(
-                    "paired completion reports were not executed with the declared baseline and candidate runtime settings"
-                )
+            except (WorkflowError, OSError, ValueError, KeyError) as exc:
+                if isinstance(exc, AdaptiveProfileError):
+                    raise
+                raise AdaptiveProfileError("benchmark report failed workflow/source revalidation") from exc
+            if source["runtime_label"] != label:
+                raise AdaptiveProfileError(f"{label} benchmark source uses the wrong runtime settings")
+            identity = source["identity"]
             if cohort_identity is None:
                 cohort_identity = identity
             elif identity != cohort_identity:
-                raise AdaptiveProfileError(
-                    "benchmark pairs must use the same task class, objective and exact scope"
-                )
-            pair[label] = source_report
-
-        if (
-            pair["baseline"]["task_class_id"] != pair["candidate"]["task_class_id"]
-            or pair["baseline"]["task_class_version"]
-            != pair["candidate"]["task_class_version"]
-            or pair["baseline"]["goal_sha256"] != pair["candidate"]["goal_sha256"]
-            or pair["baseline"]["scope_sha256"] != pair["candidate"]["scope_sha256"]
-        ):
-            raise AdaptiveProfileError(
-                "baseline/candidate pair is not the same task and scope cohort"
+                raise AdaptiveProfileError("benchmark cases must use one task class, objective and exact scope")
+            metrics = _derive_verified_boundary_metrics(
+                workflow_id,
+                plan_id,
+                task_id,
+                attested_at=source["attested_at"],
+                report_created_at=source["report_created_at"],
+                plan_created_at=source["plan_created_at"],
+                telemetry_events=telemetry_events,
             )
+            pair[label] = {
+                "workflow_id": workflow_id,
+                "plan_id": plan_id,
+                "task_id": task_id,
+                "report_sha256": digest,
+                "attestation_event_sha256": source["attestation"]["event_hash"],
+                "handoff_event_sha256": source["handoff"]["event_hash"],
+                "boundary_duration_ms": metrics["boundary_duration_ms"],
+                "error_events": metrics["error_events"],
+                "telemetry_event_count": metrics["telemetry_event_count"],
+                "boundaries": metrics["boundaries"],
+                "telemetry_event_sha256": metrics["telemetry_event_sha256"],
+            }
+            source_workflow_hashes.add(source["attestation"]["event_hash"])
+            source_workflow_hashes.add(source["handoff"]["event_hash"])
+            source_telemetry_hashes.update(metrics["telemetry_event_sha256"])
+        if pair["baseline"]["task_id"] == pair["candidate"]["task_id"]:
+            raise AdaptiveProfileError("baseline and candidate runs must have distinct ARTEX task IDs")
+        if pair["baseline"]["plan_id"] == pair["candidate"]["plan_id"]:
+            raise AdaptiveProfileError("baseline and candidate runs must have distinct plan IDs")
+        base_latency = pair["baseline"]["boundary_duration_ms"]
+        candidate_latency = pair["candidate"]["boundary_duration_ms"]
+        base_errors = pair["baseline"]["error_events"]
+        candidate_error_count = pair["candidate"]["error_events"]
+        if candidate_error_count > base_errors:
+            regressions.append(f"{case_id}:error_event_regression")
+        if candidate_latency > base_latency * 1.25:
+            regressions.append(f"{case_id}:boundary_duration_regression_over_25_percent")
+        baseline_latencies.append(base_latency)
+        candidate_latencies.append(candidate_latency)
+        baseline_error_events += base_errors
+        candidate_error_events += candidate_error_count
+        observed_cases.append({"case_id": case_id, "baseline": pair["baseline"], "candidate": pair["candidate"]})
 
-        for name in ("baseline_latency_ms", "candidate_latency_ms"):
-            if type(item.get(name)) is not int or not 1 <= item[name] <= 3_600_000:
-                raise AdaptiveProfileError(
-                    f"{name} must be from 1 to 3,600,000 milliseconds"
-                )
-        for name in ("baseline_errors", "candidate_errors"):
-            if type(item.get(name)) is not int or not 0 <= item[name] <= 1_000_000:
-                raise AdaptiveProfileError(f"{name} must be from 0 to 1,000,000")
-        if item["candidate_errors"] > item["baseline_errors"]:
-            regressions.append(f"{case_id}:error_regression")
-        if item["candidate_latency_ms"] > item["baseline_latency_ms"] * 1.25:
-            regressions.append(f"{case_id}:latency_regression_over_25_percent")
-        baseline_latencies.append(item["baseline_latency_ms"])
-        candidate_latencies.append(item["candidate_latency_ms"])
-        baseline_errors += item["baseline_errors"]
-        candidate_errors += item["candidate_errors"]
-    if len(source_digests) != len(measurements) * 2:
-        raise AdaptiveProfileError(
-            "each benchmark case must cite two distinct completion reports"
-        )
+    if len(source_report_digests) != len(measurements) * 2 or len(workflow_ids) != len(measurements) * 2:
+        raise AdaptiveProfileError("each benchmark case must cite two distinct attested workflow reports")
     baseline_median = median(baseline_latencies)
     candidate_median = median(candidate_latencies)
-    improved = candidate_median < baseline_median or candidate_errors < baseline_errors
+    improved = candidate_median < baseline_median or candidate_error_events < baseline_error_events
     passed = (
         not regressions
         and candidate_median <= baseline_median
-        and candidate_errors <= baseline_errors
+        and candidate_error_events <= baseline_error_events
         and improved
     )
     report = {
-        "schema_version": PROFILE_SCHEMA_VERSION,
+        "schema_version": BENCHMARK_SCHEMA_VERSION,
+        "measurement_semantics": BENCHMARK_MEASUREMENT_SEMANTICS,
         "benchmark_id": f"bench-{uuid.uuid4().hex}",
         "created_at": _utc(),
         "baseline_profile_sha256": baseline["profile_sha256"],
@@ -697,21 +1037,26 @@ def build_benchmark_report(
         "candidate_settings_sha256": _digest(settings),
         "case_count": len(measurements),
         "measurement_cases": measurements,
+        "observed_cases": observed_cases,
         "task_class_id": cohort_identity[0] if cohort_identity else None,
         "task_class_version": cohort_identity[1] if cohort_identity else None,
         "goal_sha256": cohort_identity[2] if cohort_identity else None,
         "scope_sha256": cohort_identity[3] if cohort_identity else None,
-        "source_report_sha256": sorted(source_digests),
-        "baseline_median_latency_ms": baseline_median,
-        "candidate_median_latency_ms": candidate_median,
-        "baseline_errors": baseline_errors,
-        "candidate_errors": candidate_errors,
+        "source_report_sha256": sorted(source_report_digests),
+        "source_telemetry_event_sha256": sorted(source_telemetry_hashes),
+        "source_workflow_event_sha256": sorted(source_workflow_hashes),
+        "baseline_median_boundary_duration_ms": baseline_median,
+        "candidate_median_boundary_duration_ms": candidate_median,
+        "baseline_error_events": baseline_error_events,
+        "candidate_error_events": candidate_error_events,
         "regressions": regressions,
         "policy_invariants_passed": True,
         "passed": passed,
         "limitations": [
-            "Benchmark conclusions are limited to the supplied measured cases and their source reports.",
-            "A passing benchmark does not authorize scope, capability, credential, tool, or policy changes.",
+            "Duration is the sum of registered OpenMythos, NariQ, ARTEX HTTP, ARTEX evidence-retrieval and MYTHIC completion-verifier boundary timings; it is not end-to-end wall-clock runtime.",
+            "Error counts are instrumented boundary error events, not a task failure rate or proof of objective correctness.",
+            "Only completed_verified service-inventory runs are eligible; this benchmark does not measure failures that occur before a completion report can be verified.",
+            "A passing benchmark does not authorize scope, capability, credentials, tools, egress, policy or execution changes.",
         ],
     }
     report["benchmark_sha256"] = _digest(report)
@@ -723,15 +1068,19 @@ def _recheck_benchmark(
     *,
     baseline_profile: dict[str, Any],
     evidence_root: Path,
+    plan_root: Path | None = None,
+    adaptive_store_root: Path | None = None,
 ) -> None:
     measurements = benchmark.get("measurement_cases")
     if not isinstance(measurements, list):
-        raise AdaptiveProfileError("benchmark does not retain its measured case inputs")
+        raise AdaptiveProfileError("benchmark does not retain its source identity cases")
     recomputed = build_benchmark_report(
         benchmark.get("candidate_settings"),
         measurements,
         baseline_profile=baseline_profile,
         evidence_root=evidence_root,
+        plan_root=plan_root,
+        adaptive_store_root=adaptive_store_root,
     )
     ignored = {"benchmark_id", "created_at", "benchmark_sha256"}
     if any(
@@ -740,9 +1089,8 @@ def _recheck_benchmark(
         if key not in ignored
     ):
         raise AdaptiveProfileError(
-            "benchmark metrics do not reproduce from its paired completion reports and measurements"
+            "benchmark metrics do not reproduce from attested workflow and hash-verified telemetry sources"
         )
-
 
 def _accepted_learning_candidate_ref(
     candidate_id: str | None, *, learning_store_root: Path
@@ -802,6 +1150,8 @@ def _load_candidate(root: Path, candidate_id: str) -> dict[str, Any]:
         "benchmark_sha256",
         "learning_candidate_ref",
         "source_report_sha256",
+        "source_telemetry_event_sha256",
+        "source_workflow_event_sha256",
         "rationale",
         "policy_sha256",
         "automatic_activation",
@@ -814,7 +1164,7 @@ def _load_candidate(root: Path, candidate_id: str) -> dict[str, Any]:
     }
     if (
         type(record.get("schema_version")) is not int
-        or record["schema_version"] != PROFILE_SCHEMA_VERSION
+        or record["schema_version"] != CANDIDATE_SCHEMA_VERSION
         or record.get("candidate_id") != candidate_id
         or record.get("state") != "proposed"
         or not isinstance(record.get("created_at"), str)
@@ -834,6 +1184,14 @@ def _load_candidate(root: Path, candidate_id: str) -> dict[str, Any]:
         )
         or len(set(record["source_report_sha256"]))
         != len(record["source_report_sha256"])
+        or not isinstance(record.get("source_telemetry_event_sha256"), list)
+        or len(record["source_telemetry_event_sha256"]) < MIN_BENCHMARK_CASES * 2 * len(REQUIRED_BENCHMARK_BOUNDARIES)
+        or any(not isinstance(item, str) or not DIGEST_RE.fullmatch(item) for item in record["source_telemetry_event_sha256"])
+        or len(set(record["source_telemetry_event_sha256"])) != len(record["source_telemetry_event_sha256"])
+        or not isinstance(record.get("source_workflow_event_sha256"), list)
+        or len(record["source_workflow_event_sha256"]) < MIN_BENCHMARK_CASES * 4
+        or any(not isinstance(item, str) or not DIGEST_RE.fullmatch(item) for item in record["source_workflow_event_sha256"])
+        or len(set(record["source_workflow_event_sha256"])) != len(record["source_workflow_event_sha256"])
         or not isinstance(record.get("rationale"), str)
         or not record["rationale"].strip()
         or record.get("policy_sha256") != _digest(LOCKED_POLICY)
@@ -859,7 +1217,11 @@ def _load_candidate(root: Path, candidate_id: str) -> dict[str, Any]:
         or benchmark_digest != record["benchmark_sha256"]
         or benchmark.get("candidate_settings") != record["settings"]
         or benchmark.get("baseline_profile_sha256") != record["base_profile_sha256"]
+        or benchmark.get("schema_version") != BENCHMARK_SCHEMA_VERSION
+        or benchmark.get("measurement_semantics") != BENCHMARK_MEASUREMENT_SEMANTICS
         or benchmark.get("source_report_sha256") != record["source_report_sha256"]
+        or benchmark.get("source_telemetry_event_sha256") != record["source_telemetry_event_sha256"]
+        or benchmark.get("source_workflow_event_sha256") != record["source_workflow_event_sha256"]
         or benchmark.get("passed") is not True
         or benchmark.get("policy_invariants_passed") is not True
         or benchmark.get("regressions") != []
@@ -871,6 +1233,8 @@ def _load_candidate(root: Path, candidate_id: str) -> dict[str, Any]:
         benchmark,
         baseline_profile=base_profile,
         evidence_root=root.parent / "completion-verification",
+        plan_root=root.parent / "orchestration" / "plans",
+        adaptive_store_root=root,
     )
     learning_ref = record.get("learning_candidate_ref")
     if learning_ref is not None:
@@ -921,23 +1285,30 @@ def create_profile_candidate(
         if key != "benchmark_sha256"
     }
     source_reports = benchmark_report.get("source_report_sha256")
+    source_telemetry = benchmark_report.get("source_telemetry_event_sha256")
+    source_workflow = benchmark_report.get("source_workflow_event_sha256")
     if (
         not isinstance(source_reports, list)
         or len(source_reports) < MIN_BENCHMARK_CASES * 2
-        or any(
-            not isinstance(item, str) or not DIGEST_RE.fullmatch(item)
-            for item in source_reports
-        )
+        or any(not isinstance(item, str) or not DIGEST_RE.fullmatch(item) for item in source_reports)
         or len(set(source_reports)) != len(source_reports)
+        or not isinstance(source_telemetry, list)
+        or len(source_telemetry) < MIN_BENCHMARK_CASES * 2 * len(REQUIRED_BENCHMARK_BOUNDARIES)
+        or any(not isinstance(item, str) or not DIGEST_RE.fullmatch(item) for item in source_telemetry)
+        or len(set(source_telemetry)) != len(source_telemetry)
+        or not isinstance(source_workflow, list)
+        or len(source_workflow) < MIN_BENCHMARK_CASES * 4
+        or any(not isinstance(item, str) or not DIGEST_RE.fullmatch(item) for item in source_workflow)
+        or len(set(source_workflow)) != len(source_workflow)
     ):
         raise AdaptiveProfileError(
-            "benchmark must cite five distinct valid source reports"
+            "benchmark must cite five paired attested workflows, reports and complete boundary telemetry"
         )
     if (
         not isinstance(benchmark_digest, str)
         or not hmac.compare_digest(benchmark_digest, _digest(benchmark_unsigned))
         or type(benchmark_report.get("schema_version")) is not int
-        or benchmark_report["schema_version"] != PROFILE_SCHEMA_VERSION
+        or benchmark_report["schema_version"] != BENCHMARK_SCHEMA_VERSION
         or not isinstance(benchmark_report.get("benchmark_id"), str)
         or not benchmark_report["benchmark_id"].startswith("bench-")
         or benchmark_report.get("baseline_profile_sha256") != baseline["profile_sha256"]
@@ -946,25 +1317,28 @@ def create_profile_candidate(
         or type(benchmark_report.get("case_count")) is not int
         or benchmark_report["case_count"] < MIN_BENCHMARK_CASES
         or benchmark_report["case_count"] * 2 != len(source_reports)
-        or type(benchmark_report.get("baseline_median_latency_ms")) not in {int, float}
-        or type(benchmark_report.get("candidate_median_latency_ms")) not in {int, float}
-        or not math.isfinite(benchmark_report["baseline_median_latency_ms"])
-        or not math.isfinite(benchmark_report["candidate_median_latency_ms"])
-        or benchmark_report["baseline_median_latency_ms"] <= 0
-        or benchmark_report["candidate_median_latency_ms"] <= 0
-        or type(benchmark_report.get("baseline_errors")) is not int
-        or type(benchmark_report.get("candidate_errors")) is not int
-        or benchmark_report["baseline_errors"] < 0
-        or benchmark_report["candidate_errors"] < 0
-        or benchmark_report["candidate_median_latency_ms"]
-        > benchmark_report["baseline_median_latency_ms"]
-        or benchmark_report["candidate_errors"] > benchmark_report["baseline_errors"]
+        or type(benchmark_report.get("baseline_median_boundary_duration_ms")) not in {int, float}
+        or type(benchmark_report.get("candidate_median_boundary_duration_ms")) not in {int, float}
+        or not math.isfinite(benchmark_report["baseline_median_boundary_duration_ms"])
+        or not math.isfinite(benchmark_report["candidate_median_boundary_duration_ms"])
+        or benchmark_report["baseline_median_boundary_duration_ms"] <= 0
+        or benchmark_report["candidate_median_boundary_duration_ms"] <= 0
+        or type(benchmark_report.get("baseline_error_events")) is not int
+        or type(benchmark_report.get("candidate_error_events")) is not int
+        or benchmark_report["baseline_error_events"] < 0
+        or benchmark_report["candidate_error_events"] < 0
+        or benchmark_report["candidate_median_boundary_duration_ms"]
+        > benchmark_report["baseline_median_boundary_duration_ms"]
+        or benchmark_report["candidate_error_events"] > benchmark_report["baseline_error_events"]
         or (
-            benchmark_report["candidate_median_latency_ms"]
-            == benchmark_report["baseline_median_latency_ms"]
-            and benchmark_report["candidate_errors"]
-            == benchmark_report["baseline_errors"]
+            benchmark_report["candidate_median_boundary_duration_ms"]
+            == benchmark_report["baseline_median_boundary_duration_ms"]
+            and benchmark_report["candidate_error_events"]
+            == benchmark_report["baseline_error_events"]
         )
+        or benchmark_report.get("measurement_semantics") != BENCHMARK_MEASUREMENT_SEMANTICS
+        or benchmark_report.get("source_telemetry_event_sha256") != source_telemetry
+        or benchmark_report.get("source_workflow_event_sha256") != source_workflow
         or benchmark_report.get("passed") is not True
         or benchmark_report.get("policy_invariants_passed") is not True
         or benchmark_report.get("regressions") != []
@@ -976,6 +1350,8 @@ def create_profile_candidate(
         benchmark_report,
         baseline_profile=baseline,
         evidence_root=root.parent / "completion-verification",
+        plan_root=root.parent / "orchestration" / "plans",
+        adaptive_store_root=root,
     )
     benchmark_id = benchmark_report["benchmark_id"]
     if not BENCHMARK_ID_RE.fullmatch(benchmark_id):
@@ -990,7 +1366,7 @@ def create_profile_candidate(
         _atomic_write(benchmark_path, benchmark_report, overwrite=False)
     candidate_id = f"adapt-{uuid.uuid4().hex}"
     record = {
-        "schema_version": PROFILE_SCHEMA_VERSION,
+        "schema_version": CANDIDATE_SCHEMA_VERSION,
         "candidate_id": candidate_id,
         "created_at": _utc(),
         "state": "proposed",
@@ -1001,6 +1377,8 @@ def create_profile_candidate(
         "benchmark_sha256": benchmark_digest,
         "learning_candidate_ref": learning_ref,
         "source_report_sha256": source_reports,
+        "source_telemetry_event_sha256": source_telemetry,
+        "source_workflow_event_sha256": source_workflow,
         "rationale": rationale.strip(),
         "policy_sha256": _digest(LOCKED_POLICY),
         "automatic_activation": False,
@@ -1028,7 +1406,7 @@ def review_profile_candidate(
     if not isinstance(note, str) or not note.strip() or len(note) > 300:
         raise AdaptiveProfileError("review note must contain 1-300 characters")
     record = {
-        "schema_version": PROFILE_SCHEMA_VERSION,
+        "schema_version": CANDIDATE_SCHEMA_VERSION,
         "candidate_id": candidate_id,
         "candidate_sha256": candidate["candidate_sha256"],
         "decision": decision,
@@ -1097,7 +1475,7 @@ def activate_profile(
             "decision_sha256",
         }
         or type(decision.get("schema_version")) is not int
-        or decision["schema_version"] != PROFILE_SCHEMA_VERSION
+        or decision["schema_version"] != CANDIDATE_SCHEMA_VERSION
         or decision.get("candidate_id") != candidate_id
         or decision.get("decision") != "approved"
         or decision.get("candidate_sha256") != candidate["candidate_sha256"]

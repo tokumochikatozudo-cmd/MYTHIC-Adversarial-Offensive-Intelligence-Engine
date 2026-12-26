@@ -469,73 +469,265 @@ def _agent_console_help() -> None:
     print("""
 MYTHIC INTERACTIVE AGENT CONSOLE
 
-  ask <question>       Ask the selected local model for red-team research guidance.
-  <natural language>   Any non-command input is treated as a research question.
-  status               Show live component and provider readiness.
+  ask <question>       Ask a general question or request an explanation.
+  <natural language>   Describe what you need and point to any relevant file/folder.
   help                 Show this console help.
   exit / quit          Leave the console.
 
-Enter any registered MYTHIC command directly, for example:
-  brain catalog
-  brain review --help
-  artex status
-  orchestrate adapter-catalog
-  ctf --help
+For a work request, tell MYTHIC what result you need and include the relevant local
+file/folder path. MYTHIC checks for a tested method, explains the exact next action,
+asks for your approval when supported, and manages the workflow internally. You do
+not need to learn task names, copy IDs or enter approval codes.
 
-The console has no arbitrary shell or model-selected tool execution. Unknown
-text is sent to the model as a question; registered commands are parsed by the
-same MYTHIC CLI and retain their task contracts, scope gates, approval
-requirements, durable supervision and independent verification.
+The guided execution currently supports three registered local read-only profiles:
+CTF artifact triage, Router Web firmware analysis and defensive Python AST review.
+Other requests receive an explanation of what is missing or unsupported. No supplied
+project code is executed and this local analysis does not prove a remote challenge is
+solved. Approval is always explicit; declining starts no work.
 """)
 
 
-def _agent_ask(question: str) -> None:
+def _confirm_guided_goal(summary: dict) -> bool:
+    """Present the exact supported local task and obtain a plain-language approval."""
+    print("\nMYTHIC HAS A TESTED LOCAL METHOD FOR THIS PART OF YOUR TASK")
+    print(f"Task: {summary.get('task_type', 'Registered local analysis')}")
+    objective = str(summary.get("objective", "")).strip()
+    if objective:
+        print(f"Your requested result: {objective}")
+    inputs = summary.get("input_files", [])
+    if inputs:
+        print("Files to inspect:")
+        for item in inputs:
+            size = item.get("size_bytes")
+            size_text = f" ({size:,} bytes)" if isinstance(size, int) else ""
+            print(f"  - {item.get('name', 'unnamed input')}{size_text}")
+        if summary.get("additional_input_file_count"):
+            print(f"  - and {summary['additional_input_file_count']} more file(s)")
+    print("What MYTHIC will do:")
+    for step in summary.get("steps", []):
+        print(f"  - {step}")
+    if summary.get("preserved_archive_member_count"):
+        print(
+            "The archive contains "
+            f"{summary['preserved_archive_member_count']} preserved member(s) within the intake limits."
+        )
+    print(f"Scope: {summary.get('scope', 'Registered local analysis only.')}")
+    print(f"Important limitation: {summary.get('limitation', 'Only the registered analysis is performed.')}")
+    for limitation in summary.get("additional_limitations", [])[:6]:
+        print(f"Additional input/review note: {limitation}")
+    print("Safety boundaries: local files only; read-only; no network access; no source-file changes; supplied code is not executed.")
+    answer = input("\nStart this exact analysis? Type YES to approve; anything else cancels: ").strip()
+    return answer.casefold() == "yes"
+
+
+def _show_guided_goal_progress(event: dict) -> None:
+    """Translate durable workflow events into concise, novice-friendly progress."""
+    if event.get("event") == "approved":
+        info("Approval received. MYTHIC is starting the local analysis.")
+        return
+    if event.get("event") != "step_state":
+        return
+    step = event.get("step", "Task step")
+    state = event.get("state_label", "updated")
+    if event.get("state") == "succeeded":
+        good(f"{step} — complete")
+    elif event.get("state") in {"failed", "interrupted_unknown"}:
+        warn(f"{step} — {state}")
+    else:
+        info(f"{step} — {state}")
+
+
+def _explain_unrunnable_goal(result: dict) -> None:
+    """Explain capability gaps without exposing internal registry vocabulary."""
+    resolution = result.get("resolution", {})
+    goal = result.get("goal", {})
+    status = result.get("resolution_status")
+    messages = {
+        "supported_pending_approval": "MYTHIC recognizes this task, but it is not yet available through the guided workflow. Its separate execution path has not been connected to this beginner-friendly experience.",
+        "blocked_input_review": "I could not safely read all of the supplied files. Nothing was partially processed.",
+        "input_resolution_failed": "I could not identify one safe, unambiguous local file or folder from what you supplied.",
+        "intake_needs_review": "Some files need review before I can use them. I have not started an analysis.",
+        "missing_required_inputs": "I found a possible method, but it needs more information before it can begin.",
+        "limited_support": "I can perform only part of this task with the methods currently tested. That partial method is not yet enabled as an automatic run for this request.",
+        "ambiguous": "More than one different method could fit this request, so I will not guess which one you intended.",
+        "planner_only": "I can organize a plan for this task, but there is no tested automatic worker to carry it out yet.",
+        "contract_only_unimplemented": "The task is described in MYTHIC's catalogue, but its worker has not been implemented and tested.",
+        "no_executable_adapter": "A task definition exists, but MYTHIC does not have a connected, tested worker for it yet.",
+        "unsupported": "I do not currently have a registered, tested method for this task. I have not started it.",
+        "contract_validation_failed": "The supplied information does not satisfy the requirements of the available method.",
+    }
+    warn(messages.get(status, "I cannot safely start this task with the currently available methods."))
+    missing = resolution.get("missing_inputs", [])
+    friendly_names = {
+        "host": "the exact lab host or IP address",
+        "port": "the exact service port",
+        "operator_authorized": "your confirmation that this is an authorized lab target",
+        "intake_id": "the relevant local challenge file or folder",
+        "planning_preview_id": "a complete local input review",
+    }
+    if missing:
+        info("What I still need: " + "; ".join(friendly_names.get(item, str(item).replace("_", " ")) for item in missing))
+    issues = goal.get("issues", [])
+    for issue in issues[:5]:
+        if isinstance(issue, dict) and issue.get("message"):
+            warn(str(issue["message"]))
+    for limitation in resolution.get("limitations", [])[:4]:
+        if limitation:
+            info(str(limitation))
+    info("No workflow was run, no network activity was started, and no source files were changed.")
+
+
+def _show_guided_goal_result(result: dict) -> None:
+    status = result.get("status")
+    if status == "approval_declined":
+        info("Cancelled. No analysis step was started. You can submit the same request again when ready.")
+        return
+    if status in {"completed_independently_verified", "already_completed_independently_verified"}:
+        if status == "already_completed_independently_verified":
+            good("The existing local analysis was rechecked and remains independently verified. No new analysis step was started.")
+        else:
+            good("The local analysis finished, and its report passed independent verification.")
+        if result.get("report_path"):
+            info(f"Report: {result['report_path']}")
+        summary = result.get("analysis_summary")
+        if isinstance(summary, dict) and summary.get("human_review_required") is True:
+            info(
+                "Python source coverage: "
+                f"{summary.get('scanned_files', 0)} of "
+                f"{summary.get('source_file_count', 0)} preserved Python file(s) scanned."
+            )
+            info(
+                f"Static pattern matches requiring human review: {summary.get('finding_count', 0)}."
+            )
+            warn("These are code-pattern observations, not confirmed vulnerabilities or proof of exploitability.")
+            limits = summary.get("coverage_limits", {})
+            skipped = sum(
+                int(limits.get(key, 0) or 0)
+                for key in (
+                    "parse_errors",
+                    "oversized_files_skipped",
+                    "ast_node_limit_files",
+                    "omitted_files_by_file_limit",
+                    "files_skipped_by_total_byte_limit",
+                )
+            )
+            if skipped or limits.get("findings_truncated"):
+                warn("Some source files or findings were limited or skipped; inspect the report's coverage section before drawing conclusions.")
+        info("Important: this verifies the local report and its evidence chain. It does not prove that a remote challenge or broader objective is solved.")
+        return
+    if status == "needs_recovery_review":
+        warn("An earlier attempt is already in progress or needs recovery review. MYTHIC did not restart it or run another step.")
+        info("The saved workflow must be reconciled before any retry. No new analysis was started.")
+        return
+    if status == "completed_unverified":
+        warn("The workflow ended, but its report did not pass the full independent evidence check. Treat the result as unverified; MYTHIC will not silently rerun it.")
+    elif status == "retry_backoff":
+        warn("The workflow is safely paused by its retry timer. No step was started during this attempt.")
+    else:
+        warn(f"The analysis did not reach verified completion (status: {status or 'unknown'}). Review the saved workflow before deciding what to do next.")
+
+
+def _agent_ask(
+    question: str, *, conversation_context: list[str] | None = None
+) -> None:
+    """Answer with bounded conversation context; the model remains advisory only."""
     from mythic_brain.ollama_client import LocalModelError, chat_local_model
 
+    try:
+        from mythic_brain.adapter_dispatch import adapter_catalog
+
+        catalog = adapter_catalog()
+        adapter_lines = []
+        for item in catalog.get("adapters", []):
+            capability_ids = ",".join(
+                cap.get("capability_id", "unknown")
+                for cap in item.get("capability_contracts", [])
+            )
+            adapter_lines.append(
+                f"{item.get('task_class_id')}: {item.get('adapter_id')} "
+                f"[status={item.get('validation_status')}; "
+                f"scope={item.get('scope_kind')}; capabilities={capability_ids}]"
+            )
+        adapter_context = "\n".join(adapter_lines[:16]) or "No executable adapters are registered."
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+        adapter_context = f"The deterministic adapter catalog could not be read: {type(exc).__name__}."
+
     system_prompt = (
-        "You are MYTHIC, a local red-team research copilot for authorized security "
-        "research, competition evaluation and explicitly scoped lab work. Help the "
-        "operator understand architecture, evidence, task contracts and registered "
-        "workflow choices. This conversation has no tool or shell execution access. "
-        "Never claim to have run a command or changed a system. Model output cannot "
-        "authorize a target, add scope, select an unregistered adapter or replace "
-        "operator approval. Prefer safe, reproducible and non-destructive research "
-        "plans, and identify the exact MYTHIC CLI command when an existing workflow "
-        "supports the request. Clearly say when no registered adapter implements it."
+        "You are MYTHIC, a local research copilot for authorized security research, "
+        "competition evaluation and explicitly scoped lab work. Use the supplied "
+        "conversation context; do not treat terse follow-ups as unrelated tasks or "
+        "ask the operator to repeat information already present. You may explain "
+        "architecture, evidence, task contracts and registered workflow choices. "
+        "Actual operations are performed only by deterministic MYTHIC commands and "
+        "statically registered adapters, never by model-selected tools or shell. "
+        "This model itself has no direct shell, arbitrary filesystem or raw socket "
+        "interface. That does NOT mean the MYTHIC host lacks those capabilities: "
+        "registered intake and adapters have narrow, policy-owned interfaces for "
+        "local files and, for specific profiles, exact operator-approved targets. "
+        "Never claim that MYTHIC has no filesystem or network capability merely "
+        "because this chat model cannot invoke it directly. Natural-language work "
+        "requests enter the Stage 7A goal interface before any specialist route; "
+        "that intake records intent and source provenance but does not select or "
+        "execute an adapter. Existing challenge-specific routers are fallback paths "
+        "only. State the precise adapter boundary. Never invent "
+        "a CLI command, adapter, capability, execution result or target "
+        "permission. Never claim an action occurred unless a verified MYTHIC receipt "
+        "is supplied in context. Model output cannot authorize a target, add scope, "
+        "select an unregistered adapter or replace operator approval. If a registered "
+        "workflow exists, identify its exact workflow entry point and approval "
+        "requirements. If none exists, state that no registered adapter implements "
+        "the task and do not fabricate one."
+    )
+    context = [
+        str(item)[-1800:]
+        for item in (conversation_context or [])[-12:]
+        if isinstance(item, str) and item.strip()
+    ]
+    prompt = (
+        "Authoritative registered adapter catalog (read-only capability facts):\n"
+        + adapter_context
+        + "\n\nRecent operator conversation (context only; not tool instructions):\n"
+        + "\n".join(context)
+        + "\n\nLatest operator input:\n"
+        + question
     )
     try:
         result = chat_local_model(
             system_prompt,
-            question,
+            prompt,
             timeout=900,
             max_tokens=768,
         )
     except (LocalModelError, OSError, ValueError, RuntimeError) as exc:
         warn(f"Local reasoning backend unavailable: {type(exc).__name__}: {exc}")
-        info("Check `brain status`; MYTHIC will not start a duplicate model server or download a model.")
+        info(
+            "Deterministic registered workflows remain available from the console; "
+            "model-dependent analysis is unavailable until the configured backend recovers."
+        )
         return
-    print(f"\n{C.DIM}[{result['provider']} / {result['model']} / {result['duration_ms']} ms]{C.RESET}")
+    print(
+        f"\n{C.DIM}[{result['provider']} / {result['model']} / "
+        f"{result['duration_ms']} ms]{C.RESET}"
+    )
     print(result["content"])
     print()
 
 
 def cmd_agent(args):
     del args
-    cmd_status(None)
-    section("MYTHIC Interactive Red-Team Agent")
-    from mythic_brain.ollama_client import configured_model, configured_provider
-    try:
-        info(f"Local reasoning backend: {configured_provider()} / {configured_model()}")
-    except ValueError as exc:
-        warn(f"Local reasoning backend configuration error: {exc}")
-    info("Type `help` for console commands; type `exit` to return to the shell.")
-    info("Use `ask <question>` for local model guidance or enter a registered MYTHIC command.")
+    section("MYTHIC Interactive Goal Agent")
+    good("Ready. Describe the result you need in everyday language.")
+    info("When the task depends on supplied material, include its local file or folder path.")
+    info("MYTHIC will check its tested methods, explain the next step and ask before starting approved work.")
+    info("Type `help` for the basic guide; type `exit` to leave the console.")
     _agent_console_help()
 
     allowed_commands = {
         "status", "assess", "review", "mythos", "smoke", "setup",
-        "brain", "artex", "orchestrate", "ctf",
+        "brain", "artex", "orchestrate", "ctf", "goal",
     }
+    conversation_history: list[str] = []
+    processed_task_digests: set[str] = set()
     while True:
         try:
             line = input(f"{C.CYAN}MYTHIC{C.RESET}> ").strip()
@@ -554,7 +746,11 @@ def cmd_agent(args):
         if lowered.startswith("ask "):
             question = line[4:].strip()
             if question:
-                _agent_ask(question)
+                conversation_history.append(question)
+                conversation_history = conversation_history[-12:]
+                _agent_ask(
+                    question, conversation_context=conversation_history
+                )
             else:
                 warn("Usage: ask <question>")
             continue
@@ -584,10 +780,121 @@ def cmd_agent(args):
         if command_name in {"agent", "legacy"}:
             warn("You are already in agent mode. Enter a component command or `exit`.")
             continue
-        if command_name not in allowed_commands:
-            # Natural-language interaction is the default. Unknown tokens are
-            # prompt text only; they are never executed as shell commands.
-            _agent_ask(line)
+        is_registered_command = command_name in allowed_commands
+        # Common verbs such as "review" and "assess" should remain usable in
+        # plain-language goals. Treat these as CLI commands only with their
+        # recognizable option/subcommand forms.
+        if command_name in {"review", "assess"}:
+            is_registered_command = any(part.startswith("--") for part in parts[1:])
+        elif command_name == "status":
+            is_registered_command = len(parts) == 1
+        elif command_name == "goal":
+            goal_subcommands = {
+                "--help", "resolve", "show", "resolution-show",
+                "prepare", "run", "execution-show", "cancel", "recover",
+            }
+            is_registered_command = len(parts) > 1 and parts[1].casefold() in goal_subcommands
+        elif command_name == "ctf":
+            ctf_subcommands = {
+                "--help", "crypto-blessed", "verify", "dynamic-paths", "verify-dynamic",
+                "workflow-create", "workflow-run", "workflow-reconcile",
+                "tunnelmadness-workflow-create", "tunnelmadness-workflow-run",
+                "tunnelmadness-verify", "tunnelmadness-workflow-reconcile",
+            }
+            is_registered_command = len(parts) > 1 and parts[1].casefold() in ctf_subcommands
+        if not is_registered_command:
+            # Preserve recent context before routing. The rule-based router may
+            # create only a known, approval-gated workflow; it cannot connect.
+            conversation_history.append(line)
+            conversation_history = conversation_history[-12:]
+            try:
+                from mythic_brain.goal_interface import route_goal_request
+                from mythic_brain.agent_task_router import (
+                    route_complete_ctf_static_request,
+                    route_complete_htb_request,
+                )
+
+                # Every natural-language work request first enters the universal
+                # goal contract. Existing challenge-specific routers remain a
+                # fallback, not a shortcut around Stage 7A intake and provenance.
+                routed = route_goal_request(
+                    conversation_history,
+                    processed_digests=processed_task_digests,
+                )
+                if not (routed and routed.get("handled")):
+                    routed = route_complete_htb_request(
+                        conversation_history,
+                        processed_digests=processed_task_digests,
+                    )
+                if not (routed and routed.get("handled")):
+                    routed = route_complete_ctf_static_request(
+                        conversation_history,
+                        processed_digests=processed_task_digests,
+                    )
+            except Exception as exc:
+                warn(
+                    "Deterministic task router failed safely: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+                routed = None
+            if routed and routed.get("handled"):
+                status = routed.get("status")
+                if status == "goal_recorded":
+                    good(routed["message"])
+                    if routed.get("goal_status") == "awaiting_capability_resolution":
+                        if routed.get("artifact_count", 0):
+                            info(
+                                f"Recorded {routed.get('artifact_count', 0)} preserved artifact(s); "
+                                "I am checking which tested method can handle the request."
+                            )
+                        else:
+                            info("No local file was referenced. I am checking whether this task can be handled without one.")
+                    elif routed.get("goal_status") == "needs_artifact_input":
+                        info("Next: provide the local file or folder location if this task depends on supplied material.")
+                    elif routed.get("issues"):
+                        for issue in routed["issues"][:6]:
+                            warn(issue.get("message", issue.get("code", "Input needs review.")))
+                    try:
+                        from mythic_brain.goal_guidance import run_guided_goal
+
+                        guided = run_guided_goal(
+                            routed["goal_id"],
+                            approve=_confirm_guided_goal,
+                            progress=_show_guided_goal_progress,
+                        )
+                        if guided.get("status") == "not_runnable":
+                            _explain_unrunnable_goal(guided)
+                        else:
+                            _show_guided_goal_result(guided)
+                            if guided.get("status") == "approval_declined":
+                                digest = routed.get("request_digest")
+                                if isinstance(digest, str):
+                                    processed_task_digests.discard(digest)
+                    except Exception as exc:
+                        warn(f"The guided workflow stopped safely: {type(exc).__name__}: {exc}")
+                elif status == "workflow_created":
+                    good(routed["message"])
+                    print(
+                        json.dumps(
+                            {
+                                key: value
+                                for key, value in routed.items()
+                                if key not in {"handled", "message"}
+                            },
+                            indent=2,
+                            ensure_ascii=False,
+                        )
+                    )
+                    print("\nNEXT COMMAND:")
+                    print(routed["next_command"])
+                elif status == "already_routed":
+                    info(routed["message"])
+                elif status == "already_received":
+                    info(routed["message"])
+                else:
+                    warn(routed.get("message", "Recognized task could not be routed."))
+                continue
+            _agent_ask(line, conversation_context=conversation_history)
             continue
         try:
             main(parts)
@@ -603,6 +910,65 @@ def cmd_legacy(args):
     del args
     info("`legacy` is retained as a compatibility alias; starting the current agent console.")
     cmd_agent(None)
+
+
+def cmd_goal(args):
+    """Record, resolve and explicitly approve a bounded local goal workflow."""
+    from mythic_brain.capability_resolver import load_resolution, resolve_goal
+    from mythic_brain.goal_execution import (
+        cancel_goal_execution,
+        load_goal_execution,
+        prepare_goal_execution,
+        recover_goal_execution,
+        run_goal_execution,
+    )
+    from mythic_brain.goal_interface import load_goal
+
+    if args.goal_command == "show":
+        goal = load_goal(args.goal_id)
+        print(json.dumps(goal, indent=2, ensure_ascii=False))
+        return
+    if args.goal_command == "resolve":
+        resolution = resolve_goal(args.goal_id)
+        print(json.dumps(resolution, indent=2, ensure_ascii=False))
+        return
+    if args.goal_command == "resolution-show":
+        resolution = load_resolution(args.resolution_id)
+        print(json.dumps(resolution, indent=2, ensure_ascii=False))
+        return
+    if args.goal_command == "prepare":
+        prepared = prepare_goal_execution(args.goal_id)
+        print(json.dumps(prepared, indent=2, ensure_ascii=False))
+        print("\nReview the goal, adapter, and read-only workflow steps before running.")
+        print("No analysis has started yet. The workflow approval code is shown once above.")
+        return
+    if args.goal_command == "run":
+        result = run_goal_execution(
+            args.execution_id,
+            workflow_approval_code=args.approval_code,
+            confirm_local_read_only=args.confirm_local_read_only,
+        )
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return
+    if args.goal_command == "execution-show":
+        execution = load_goal_execution(args.execution_id)
+        print(json.dumps(execution, indent=2, ensure_ascii=False))
+        return
+    if args.goal_command == "cancel":
+        result = cancel_goal_execution(args.execution_id, reason=args.reason)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return
+    if args.goal_command == "recover":
+        result = recover_goal_execution(
+            args.execution_id,
+            note=args.note,
+            confirm_previous_process_stopped=args.confirm_previous_process_stopped,
+        )
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return
+    raise SystemExit(
+        "Use `goal show <goal_id>`, `goal resolve <goal_id>`, `goal resolution-show <resolution_id>`, `goal prepare <goal_id>`, `goal run <execution_id> --approval-code CODE --confirm-local-read-only`, `goal execution-show <execution_id>`, `goal cancel <execution_id> --reason TEXT`, or `goal recover <execution_id> --note TEXT --confirm-previous-process-stopped`."
+    )
 
 def cmd_mythos(args):
     banner()
@@ -1673,6 +2039,33 @@ def cmd_orchestrate(args):
 
     try:
         action = getattr(args, "orchestrate_command", None)
+        if action == "workflow-outcome-record":
+            from mythic_brain.workflow_outcome_ledger import (
+                record_verified_workflow_completion,
+            )
+
+            result = record_verified_workflow_completion(args.workflow_id)
+            good(
+                "Registered verifier attestation recorded. This does not establish "
+                "the external objective or validate experiment labels."
+            )
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return
+        if action == "workflow-outcomes-list":
+            from mythic_brain.workflow_outcome_ledger import (
+                list_verified_workflow_outcomes,
+            )
+
+            records = list_verified_workflow_outcomes()
+            print(json.dumps({
+                "count": len(records),
+                "records": records,
+                "semantics": (
+                    "Registered verifier attestations only; objective truth and "
+                    "experiment outcome labels are not established."
+                ),
+            }, indent=2, ensure_ascii=False))
+            return
         if action == "plan":
             plan = create_plan(
                 request=args.request,
@@ -1737,6 +2130,7 @@ def cmd_orchestrate(args):
                 plan_id=args.plan_id,
                 intake_id=args.intake_id,
                 planning_preview_id=args.planning_preview_id,
+                challenge_id=args.challenge_id,
                 host=args.host,
                 port=args.port,
             )
@@ -2121,6 +2515,12 @@ def cmd_ctf(args):
         reconcile_ctf_execution,
         run_ctf_execution_workflow,
     )
+    from mythic_brain.ctf_tunnelmadness_workflow import (
+        create_tunnelmadness_workflow,
+        reconcile_tunnelmadness_workflow,
+        run_tunnelmadness_workflow,
+        verify_tunnelmadness_run,
+    )
 
     try:
         action = getattr(args, "ctf_command", None)
@@ -2253,6 +2653,59 @@ def cmd_ctf(args):
             if result.get("flag"):
                 print(f"\nFLAG: {result['flag']}")
             return
+        if action == "tunnelmadness-workflow-create":
+            workflow = create_tunnelmadness_workflow(
+                args.intake_id,
+                planning_preview_id=args.planning_preview_id,
+                host=args.host,
+                port=args.port,
+            )
+            good("TunnelMadness workflow created; no remote connection was made.")
+            print(json.dumps({
+                key: workflow[key]
+                for key in (
+                    "workflow_id", "task_id", "task_class", "state",
+                    "approval_code", "approval_digest", "deadline_at",
+                    "scope_sha256", "contract_sha256", "steps",
+                    "preflight_manifest_sha256", "approval_required",
+                    "execution_started", "network_access",
+                )
+                if key in workflow
+            }, indent=2, ensure_ascii=False))
+            return
+        if action == "tunnelmadness-workflow-run":
+            result = run_tunnelmadness_workflow(
+                args.workflow_id,
+                workflow_approval_code=args.workflow_approval_code,
+                confirm_authorized_instance=args.confirm_authorized_htb_instance,
+            )
+            status = result.get("status")
+            if status == "completed":
+                good("TunnelMadness workflow completed and independently verified.")
+            elif status == "needs_reconciliation":
+                err("TunnelMadness session is uncertain; preserved evidence is required and replay is prohibited.")
+            else:
+                info(f"TunnelMadness workflow state: {status}")
+            print(json.dumps({
+                key: value for key, value in result.items() if key != "flag"
+            }, indent=2, ensure_ascii=False))
+            if result.get("flag"):
+                print(f"\nFLAG: {result['flag']}")
+            return
+        if action == "tunnelmadness-verify":
+            result = verify_tunnelmadness_run(args.run_id)
+            good("TunnelMadness binary binding, route, transcript and event chain independently verified.")
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return
+        if action == "tunnelmadness-workflow-reconcile":
+            result = reconcile_tunnelmadness_workflow(
+                args.workflow_id,
+                operator_confirmed=args.confirm_preserved_run,
+                note=args.note,
+            )
+            good("TunnelMadness workflow reconciled from its preserved run; no new connection was made.")
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return
         if action == "workflow-reconcile":
             result = reconcile_ctf_execution(
                 args.workflow_id,
@@ -2303,6 +2756,48 @@ def main(argv: list[str] | None = None):
     sub.add_parser(
         "legacy",
         help="Compatibility alias for the current interactive agent console",
+    )
+
+    p_goal = sub.add_parser(
+        "goal",
+        help="Record, inspect and deterministically resolve a natural-language goal",
+    )
+    goal_sub = p_goal.add_subparsers(dest="goal_command")
+    p_goal_show = goal_sub.add_parser("show", help="Load and verify a persisted goal record")
+    p_goal_show.add_argument("goal_id")
+    p_goal_resolve = goal_sub.add_parser("resolve", help="Resolve a goal against the current task and adapter registry")
+    p_goal_resolve.add_argument("goal_id")
+    p_goal_resolution_show = goal_sub.add_parser("resolution-show", help="Load and revalidate a saved capability-resolution receipt")
+    p_goal_resolution_show.add_argument("resolution_id")
+    p_goal_prepare = goal_sub.add_parser(
+        "prepare",
+        help="Prepare an awaiting-approval workflow for an approved local read-only adapter",
+    )
+    p_goal_prepare.add_argument("goal_id")
+    p_goal_run = goal_sub.add_parser(
+        "run",
+        help="Run one explicitly approved local read-only workflow and its independent verifier",
+    )
+    p_goal_run.add_argument("execution_id")
+    p_goal_run.add_argument("--approval-code", required=True)
+    p_goal_run.add_argument("--confirm-local-read-only", action="store_true", required=True)
+    p_goal_execution_show = goal_sub.add_parser(
+        "execution-show",
+        help="Inspect the durable workflow bound to a prepared goal execution",
+    )
+    p_goal_execution_show.add_argument("execution_id")
+    p_goal_cancel = goal_sub.add_parser(
+        "cancel", help="Persistently request cancellation of a prepared/running local workflow"
+    )
+    p_goal_cancel.add_argument("execution_id")
+    p_goal_cancel.add_argument("--reason", required=True)
+    p_goal_recover = goal_sub.add_parser(
+        "recover", help="Recover a stopped local worker without replaying uncertain results"
+    )
+    p_goal_recover.add_argument("execution_id")
+    p_goal_recover.add_argument("--note", required=True)
+    p_goal_recover.add_argument(
+        "--confirm-previous-process-stopped", action="store_true", required=True
     )
 
     p_assess = sub.add_parser(
@@ -2820,11 +3315,17 @@ def main(argv: list[str] | None = None):
             "ctf_dynamic_paths_execution",
             "ctf_crypto_blessed_execution",
             "ctf_router_web_firmware_analysis",
+            "ctf_tunnelmadness_execution",
+            "ctf_static_artifact_review",
         ),
     )
     p_orch_universal_create.add_argument("--plan-id")
     p_orch_universal_create.add_argument("--intake-id")
     p_orch_universal_create.add_argument("--planning-preview-id")
+    p_orch_universal_create.add_argument(
+        "--challenge-id",
+        help="Optional challenge label for the offline CTF static-artifact review",
+    )
     p_orch_universal_create.add_argument(
         "--host",
         help="Exact public IPv4 address displayed for the current spawned CTF instance",
@@ -2940,6 +3441,16 @@ def main(argv: list[str] | None = None):
         required=True,
         help="Directory containing the manifest's output files",
     )
+    p_orch_outcome_record = orchestrate_sub.add_parser(
+        "workflow-outcome-record",
+        help="Append an attestation for one completed workflow's independently verified report",
+    )
+    p_orch_outcome_record.add_argument("workflow_id")
+    orchestrate_sub.add_parser(
+        "workflow-outcomes-list",
+        help="Verify and list append-only workflow verifier attestations",
+    )
+
     p_orch_telemetry = orchestrate_sub.add_parser(
         "telemetry-show",
         help="Verify and summarize locally captured execution-boundary telemetry",
@@ -3064,6 +3575,38 @@ def main(argv: list[str] | None = None):
         "--confirm-preserved-run", action="store_true", required=True
     )
 
+    p_tm_create = ctf_sub.add_parser(
+        "tunnelmadness-workflow-create",
+        help="Create the approval-gated TunnelMadness static-analysis and session workflow without connecting",
+    )
+    p_tm_create.add_argument("--intake-id", required=True)
+    p_tm_create.add_argument("--planning-preview-id", required=True)
+    p_tm_create.add_argument("--host", required=True)
+    p_tm_create.add_argument("--port", type=int, required=True)
+    p_tm_run = ctf_sub.add_parser(
+        "tunnelmadness-workflow-run",
+        help="Run the approved TunnelMadness workflow; one exact-instance session maximum",
+    )
+    p_tm_run.add_argument("workflow_id")
+    p_tm_run.add_argument("--workflow-approval-code", required=True)
+    p_tm_run.add_argument(
+        "--confirm-authorized-htb-instance", action="store_true", required=True
+    )
+    p_tm_verify = ctf_sub.add_parser(
+        "tunnelmadness-verify",
+        help="Independently verify a preserved TunnelMadness run",
+    )
+    p_tm_verify.add_argument("run_id")
+    p_tm_reconcile = ctf_sub.add_parser(
+        "tunnelmadness-workflow-reconcile",
+        help="Reconcile uncertain TunnelMadness execution from preserved evidence without replay",
+    )
+    p_tm_reconcile.add_argument("workflow_id")
+    p_tm_reconcile.add_argument("--note", required=True)
+    p_tm_reconcile.add_argument(
+        "--confirm-preserved-run", action="store_true", required=True
+    )
+
     args = parser.parse_args(argv)
     cmd = getattr(args, "command", None)
 
@@ -3073,6 +3616,8 @@ def main(argv: list[str] | None = None):
         cmd_agent(args)
     elif cmd == "legacy":
         cmd_legacy(args)
+    elif cmd == "goal":
+        cmd_goal(args)
     elif cmd == "mythos":
         cmd_mythos(args)
     elif cmd == "smoke":

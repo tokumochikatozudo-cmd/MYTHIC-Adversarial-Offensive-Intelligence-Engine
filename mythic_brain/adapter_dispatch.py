@@ -72,6 +72,33 @@ ADAPTER_BINDINGS = {
         "ctf_crypto_workflow",
         "unit_and_regression_tested_no_live_target_validation",
     ),
+    "ctf_tunnelmadness_execution": AdapterBinding(
+        "ctf_tunnelmadness_execution",
+        1,
+        "htb_tunnelmadness",
+        1,
+        (
+            "ctf_tunnelmadness_preflight",
+            "ctf_tunnelmadness_analysis",
+            "ctf_tunnelmadness_session",
+            "ctf_tunnelmadness_verification",
+        ),
+        "ctf_tunnelmadness_workflow",
+        "unit_and_regression_tested_no_live_target_validation",
+    ),
+    "ctf_static_artifact_review": AdapterBinding(
+        "ctf_static_artifact_review",
+        1,
+        "ctf_static_artifact_review",
+        2,
+        (
+            "ctf_static_artifact_preflight",
+            "ctf_static_artifact_analysis",
+            "ctf_static_artifact_verification",
+        ),
+        "ctf_static_artifact_workflow",
+        "unit_and_regression_tested_no_live_target_validation",
+    ),
     "ctf_router_web_firmware_analysis": AdapterBinding(
         "ctf_router_web_firmware_analysis",
         1,
@@ -83,6 +110,19 @@ ADAPTER_BINDINGS = {
             "ctf_router_web_firmware_verification",
         ),
         "ctf_firmware_analysis_workflow",
+        "unit_and_regression_tested_no_live_target_validation",
+    ),
+    "python_project_static_review": AdapterBinding(
+        "python_project_static_review",
+        1,
+        "python_project_static_review",
+        1,
+        (
+            "python_project_static_review_preflight",
+            "python_project_static_review_analysis",
+            "python_project_static_review_verification",
+        ),
+        "python_project_review_workflow",
         "unit_and_regression_tested_no_live_target_validation",
     ),
 }
@@ -145,10 +185,58 @@ SHARED_COMPONENT_INTERFACES = (
         "may_authorize_or_expand_scope": False,
     },
     {
+        "component_id": "ctf_static_artifact_adapter",
+        "interface": "bounded_offline_ctf_artifact_triage",
+        "consumes": [
+            "verified_local_ctf_intake",
+            "non_authorizing_review_plan",
+        ],
+        "produces": [
+            "hash_bound_artifact_inventory",
+            "bounded_format_metadata",
+            "source_linked_static_evidence",
+            "reproducible_analysis_report",
+        ],
+        "trust_level": "adapter_report_unverified_until_independent_verification",
+        "may_authorize_or_expand_scope": False,
+    },
+    {
+        "component_id": "python_source_review_adapter",
+        "interface": "bounded_offline_python_ast_defensive_review",
+        "consumes": [
+            "verified_local_python_source_intake",
+            "non_authorizing_review_plan",
+        ],
+        "produces": [
+            "hash_bound_python_source_manifest",
+            "line_linked_ast_rule_matches",
+            "explicit_coverage_limits",
+            "reproducible_review_report",
+        ],
+        "trust_level": "static_pattern_matches_require_human_review",
+        "may_authorize_or_expand_scope": False,
+    },
+    {
         "component_id": "router_web_firmware_adapter",
         "interface": "read_only_embedded_firmware_and_web_artifact_analysis",
         "consumes": ["verified_router_web_intake", "non_authorizing_review_plan"],
         "produces": ["path_hash_bound_firmware_analysis_report"],
+        "trust_level": "adapter_report_unverified_until_independent_verification",
+        "may_authorize_or_expand_scope": False,
+    },
+    {
+        "component_id": "tunnelmadness_adapter",
+        "interface": "static_elf_maze_analysis_and_single_pinned_ctf_session",
+        "consumes": [
+            "verified_tunnelmadness_intake",
+            "non_authorizing_review_plan",
+            "operator_bound_instance_endpoint",
+        ],
+        "produces": [
+            "hash_bound_static_analysis",
+            "single_session_transcript",
+            "execution_report",
+        ],
         "trust_level": "adapter_report_unverified_until_independent_verification",
         "may_authorize_or_expand_scope": False,
     },
@@ -295,6 +383,7 @@ def create_universal_workflow(
     plan_id: str | None = None,
     intake_id: str | None = None,
     planning_preview_id: str | None = None,
+    challenge_id: str | None = None,
     host: str | None = None,
     port: int | None = None,
     supervisor: WorkflowSupervisor | None = None,
@@ -320,6 +409,25 @@ def create_universal_workflow(
         from .workflow_dispatch import create_execution_workflow
 
         return create_execution_workflow(plan_id, supervisor=store)
+    if task_class_id == "ctf_static_artifact_review":
+        if (
+            not intake_id
+            or not planning_preview_id
+            or plan_id is not None
+            or host is not None
+            or port is not None
+        ):
+            raise AdapterDispatchError(
+                "offline CTF artifact review requires only intake_id and planning_preview_id; it does not accept a host or port"
+            )
+        from .ctf_static_artifact_workflow import create_ctf_static_artifact_workflow
+
+        return create_ctf_static_artifact_workflow(
+            intake_id,
+            planning_preview_id=planning_preview_id,
+            challenge_id=challenge_id or "ctf-review",
+            supervisor=store,
+        )
     if task_class_id == "ctf_router_web_firmware_analysis":
         if (
             not intake_id
@@ -338,6 +446,25 @@ def create_universal_workflow(
             planning_preview_id=planning_preview_id,
             supervisor=store,
         )
+    if task_class_id == "python_project_static_review":
+        if (
+            not intake_id
+            or not planning_preview_id
+            or plan_id is not None
+            or challenge_id is not None
+            or host is not None
+            or port is not None
+        ):
+            raise AdapterDispatchError(
+                "Python project review requires only verified local intake and planning-preview IDs; it is offline and read-only"
+            )
+        from .python_project_review_workflow import create_python_project_review_workflow
+
+        return create_python_project_review_workflow(
+            intake_id,
+            planning_preview_id=planning_preview_id,
+            supervisor=store,
+        )
     if (
         not intake_id
         or not planning_preview_id
@@ -347,6 +474,16 @@ def create_universal_workflow(
     ):
         raise AdapterDispatchError(
             "CTF workflow creation requires intake_id, planning_preview_id and the exact operator-spawned --host/--port; ARTEX plan_id is not accepted"
+        )
+    if task_class_id == "ctf_tunnelmadness_execution":
+        from .ctf_tunnelmadness_workflow import create_tunnelmadness_workflow
+
+        return create_tunnelmadness_workflow(
+            intake_id,
+            planning_preview_id=planning_preview_id,
+            host=host,
+            port=port,
+            supervisor=store,
         )
     if task_class_id == "ctf_dynamic_paths_execution":
         from .ctf_workflow import create_ctf_execution_workflow
@@ -390,6 +527,24 @@ def run_universal_workflow(
         raise AdapterDispatchError(
             f"workflow task class {task_class_id!r} has no registered adapter"
         )
+    if binding.execution_kind == "ctf_static_artifact_workflow" and (
+        confirm_authorized_instance
+        or confirm_authorized_lab
+        or confirm_nariq_unavailable
+        or plan_approval_code is not None
+    ):
+        raise AdapterDispatchError(
+            "offline CTF artifact review is local-only and rejects remote/lab/ARTEX approval flags"
+        )
+    if binding.execution_kind == "ctf_tunnelmadness_workflow" and (
+        confirm_authorized_instance is not True
+        or confirm_authorized_lab
+        or confirm_nariq_unavailable
+        or plan_approval_code is not None
+    ):
+        raise AdapterDispatchError(
+            "TunnelMadness requires its exact-instance confirmation and rejects unrelated ARTEX/NariQ approval flags"
+        )
     if binding.execution_kind == "ctf_firmware_analysis_workflow" and (
         confirm_authorized_instance
         or confirm_authorized_lab
@@ -398,6 +553,15 @@ def run_universal_workflow(
     ):
         raise AdapterDispatchError(
             "Router Web firmware analysis is local-only and accepts no remote/lab confirmation flags"
+        )
+    if binding.execution_kind == "python_project_review_workflow" and (
+        confirm_authorized_instance
+        or confirm_authorized_lab
+        or confirm_nariq_unavailable
+        or plan_approval_code is not None
+    ):
+        raise AdapterDispatchError(
+            "Python project review is offline and rejects remote/lab/ARTEX approval flags"
         )
     from .workflow_runtime import run_execution_workflow
 
@@ -443,6 +607,27 @@ def reconcile_universal_workflow(
             workflow_id,
             operator_confirmed=operator_confirmed,
             note=note,
+            supervisor=store,
+        )
+    if task_class_id == "ctf_tunnelmadness_execution":
+        from .ctf_tunnelmadness_workflow import reconcile_tunnelmadness_workflow
+
+        return reconcile_tunnelmadness_workflow(
+            workflow_id,
+            operator_confirmed=operator_confirmed,
+            note=note,
+            supervisor=store,
+        )
+    if task_class_id == "ctf_static_artifact_review":
+        if confirm_previous_process_stopped is not True:
+            raise AdapterDispatchError(
+                "offline CTF review recovery requires confirmation that the previous MYTHIC worker stopped"
+            )
+        from .workflow_runtime import recover_execution_workflow
+
+        return recover_execution_workflow(
+            workflow_id,
+            confirm_previous_process_stopped=True,
             supervisor=store,
         )
     if task_class_id == "service_inventory":

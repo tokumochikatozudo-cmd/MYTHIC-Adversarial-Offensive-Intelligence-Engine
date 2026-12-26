@@ -2,6 +2,8 @@
 
 **System Architecture | MYTHIC — Adversarial Offensive Intelligence Engine**
 
+**Project creator and owner:** `tokumochikatozudo-cmd`. AI assistants and tool providers are not project co-authors or owners.
+
 ## 1. Architectural position
 
 MYTHIC is an AI-assisted adversarial offensive intelligence engine for authorized offensive-security research and red-team operations. It is built as a local-first control plane around specialist reasoning components, a deterministic task registry, a supervised workflow runtime and independent evidence verification. ARTEX is a separate execution service. OpenMythos is a local intent-router/reasoning research component. The local model client provides the natural-language reasoning path. PentestGPT is integrated as a read-only code-review component.
@@ -12,7 +14,7 @@ MYTHIC does not equate a model response with policy, a task preview with authori
 
 | Layer | First-party modules | Responsibility |
 |---|---|---|
-| Operator experience | `mythic.py`, `start-mythic.sh`, Windows launchers | Shell-aware CLI, status, interactive agent, command parsing and operator feedback |
+| Operator experience | `mythic.py`, `mythic_brain/goal_guidance.py`, `start-mythic.sh`, Windows launchers | Shell-aware CLI, novice-first natural-language goal submission, plain-language approvals, hidden internal identifiers and workflow progress |
 | Local reasoning | `mythic_brain/ollama_client.py`, `nariq_client.py`, `openmythos_worker.py`, `pentestgpt_worker.py`, `pentestgpt_local_backend.py` | Local provider selection, bounded prompts, route advice and read-only source review |
 | Source intake | `mythic_brain/intake.py`, `learning_provenance.py` | Bounded file/archive handling, content-addressed objects and provenance manifests |
 | Policy and planning | `policy.py`, `scope_gate.py`, `task_registry.py`, `planning.py`, `unified_orchestrator.py` | Task envelopes, capability constraints, scope validation, previews and approval binding |
@@ -20,9 +22,9 @@ MYTHIC does not equate a model response with policy, a task preview with authori
 | Supervision | `workflow_supervisor.py` | Durable DAG state, leases, fencing, deadlines, cancellation, one-shot intent and recovery |
 | External execution | `artex_adapter.py`, `ctf_workflow.py`, `ctf_crypto_workflow.py`, `ctf_dynamic_paths.py`, `ctf_router_web_workflow.py` | Typed ARTEX integration and task-specific challenge adapters |
 | Evidence | `artex_evidence.py`, `execution_telemetry.py`, adapter report stores | Content hashes, append-only records, execution telemetry and component handoffs |
-| Verification | `completion_verifier.py` and task-specific verifier functions | Separate contract, scope, artifact and event-chain validation |
+| Verification | `completion_verifier.py`, `completion_assessment.py` and task-specific verifier functions | Separate contract, scope, artifact and event-chain validation; shared, evidence-bound completion assessment for registered local goal workflows |
 | Learning/adaptation | `verified_learning.py`, `adaptive_runtime.py`, `public_vulnerability_intel.py` | Provenance-checked candidates and bounded reviewed runtime settings |
-| Local source review | `mythic_defense/` | Static AST/dependency reconnaissance and human finding review; directory name is historical |
+| Local source review | `mythic_defense/ast_scanner.py`, `mythic_defense/ast_scanner.py::decode_python_source`, `mythic_brain/python_project_review.py`, `mythic_brain/python_project_review_workflow.py` | Bounded standard-library AST review of preserved Python source blobs, PEP 263-aware strict decoding, reproducible line-linked rule matches and mandatory human review; no project-code execution |
 
 ## 3. Trust domains and authority model
 
@@ -50,32 +52,48 @@ The current task registry contains the following implementation states:
 | `service_inventory` | Implemented bounded adapter | ARTEX service-inventory profile |
 | `ctf_dynamic_paths_execution` | Implemented bounded adapter | HTB Dynamic Paths exact-instance workflow |
 | `ctf_crypto_blessed_execution` | Implemented bounded adapter | HTB Crypto Blessed exact-instance workflow |
+| `ctf_tunnelmadness_execution` | Implemented bounded adapter | TunnelMadness specialist workflow with its own task contract; not in Stage 7 guided local-only allowlist |
+| `ctf_static_artifact_review` | Implemented bounded adapter, version 2 | Offline CTF artifact triage and bounded text-encoding hypotheses |
 | `ctf_router_web_firmware_analysis` | Implemented bounded adapter | Local read-only firmware workflow |
+| `python_project_static_review` | Implemented bounded local read-only adapter | Preserved Python source only; fixed AST rule matches, independent report reproduction, no project-code execution |
 
-The static `ADAPTER_BINDINGS` registry currently maps only the four executable classes above. A capability in the registry may be a declaration used to validate a future contract; it is not proof that an executor exists. `implementation_status` and `validation_status` are separate fields for this reason.
+The current registry contains ten task classes; seven have bounded adapter bindings. Only three are admitted to the Stage 7 guided local-only path: CTF static-artifact review, Router Web firmware analysis and Python project static review. The static `ADAPTER_BINDINGS` registry maps implemented task classes to code-owned execution bindings. A capability in the registry may still be a declaration used to validate a future contract; it is not proof that an executor exists. `implementation_status` and `validation_status` remain separate fields for this reason.
+
+## 4.1 Stage 7 roadmap and novice-first contract
+
+The exact Stage 7 titles, subtitles, foundational rule and current implementation mapping are maintained in [Stage 7 Roadmap](STAGE_7_ROADMAP.md). That document is the canonical roadmap for subsequent work.
+
+The architecture assumes the ordinary operator has no prior knowledge of MYTHIC or its internal commands. The user describes an outcome in everyday language and, when needed, points to the relevant local file/folder. MYTHIC owns goal normalization, bounded input resolution, capability matching, workflow preparation, progress reporting, evidence management, recovery and final explanation. Goal IDs, resolution IDs, execution IDs, adapter names and workflow approval tokens remain internal implementation details for ordinary use.
+
+The guided console currently supports three exact local read-only profiles: CTF static artifact analysis, Router Web firmware analysis and defensive Python source review. Each requires one plain-language approval after MYTHIC explains the inputs, steps, scope and limits; any response other than an explicit `YES` starts no workflow step. The guided layer delegates capability selection to the deterministic resolver and execution authorization to the existing approval-bound runtime. Unsupported and partially supported requests are explained without substituting a different task or claiming success.
+
+The Python source-review profile consumes only preserved, hash-verified `.py` blobs from local intake, including bounded safe archive members. A shared strict decoder honors Python's PEP 263 encoding declaration and UTF-8 BOM consistently during intake-time import inspection and final AST analysis; invalid encodings are reported as incomplete coverage, not replacement-decoded. Its four fixed AST checks cover dynamic `eval`/`exec`, subprocess calls with `shell=True`, Requests calls with `verify=False`, and pickle deserialization. It never imports, executes, compiles or dynamically tests the reviewed project. Source paths, SHA-256 digests, line numbers, explicit file/byte/node/finding ceilings and intake advisories are recorded in the report. Every match remains pending human review; a pattern match is not a confirmed vulnerability, proof of reachability, exploitability or impact. Missing dependency manifests/import declarations are advisory only for this static-only profile; all other intake issues remain blocking.
+
+This improves the user path; it does not expand the solver catalog. In particular, a completed and independently verified local report is not equivalent to proving that a remote challenge or broader objective is solved. Objective-level success criteria and verifiers remain required for each future task family.
 
 ## 5. Request and execution sequence
 
 ```text
 Operator
   -> Agent / CLI
-  -> Local request normalization
+  -> Plain-language request normalization and bounded input resolution
   -> OpenMythos intent advice + local-model reasoning
   -> Deterministic task-class selection
   -> Intake (when artifacts are supplied)
   -> Registry-owned contract and scope validation
   -> Non-authorizing plan preview
-  -> Human review / approval digest
+  -> Plain-language scope/impact summary and explicit human approval
   -> Durable workflow creation
   -> Static adapter dispatch
   -> Bounded execution under a supervisor lease
+  -> User-visible step progress and bounded recovery
   -> Content-addressed artifacts + event/handoff receipts
   -> Independent completion verification
-  -> Human review and outcome decision
+  -> Objective-level outcome assessment and understandable final report
   -> Optional verified-learning candidate / runtime-profile proposal
 ```
 
-The sequence separates plan creation from authorization to run it. A change to task identity, scope or immutable plan fields requires a fresh plan/approval path.
+The sequence separates plan creation from authorization to run it. A change to task identity, scope or immutable plan fields requires a fresh plan/approval path. Ordinary operators should not need to manually copy an approval digest, enter workflow IDs or issue a separate run command for an already-supported guided task; MYTHIC keeps those bindings internally while retaining the explicit human decision.
 
 ## 6. Workflow supervisor
 
@@ -104,6 +122,8 @@ SQLite event chains and SHA-256 references support local integrity validation. T
 A verifier must be registered for the task class. Verification checks include exact task/contract/scope identity, expected output set, artifact integrity, source-record references, task-specific event/telemetry completeness and independent verifier report digest. The ARTEX service-inventory verifier uses read-only ARTEX APIs. CTF adapters verify exact spawned instance binding, bounded-session evidence, solver snapshots, event chains and preserved output. Router Web verification binds its static report to the exact intake/archive members and read-only inspection outputs.
 
 A verified result means the registered deterministic checks passed on captured evidence. It is not proof that the source observation is factually correct or a replacement for human review.
+
+For the three Stage 7C local read-only goal profiles, the shared completion assessor additionally requires all three registered step receipts, exact report-digest binding from analysis to verification, all three typed component handoffs, current approval validity and an intact supervisor event chain. The Python project verifier independently reproduces its report from the original preserved source blobs. A completed workflow whose evidence chain no longer passes is surfaced as `completed_unverified`; it is not relabeled successful or replayed automatically. The assessor does not expand the task allowlist or assert objective truth.
 
 ## 11. Adaptive and learning paths
 

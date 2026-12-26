@@ -29,6 +29,8 @@ from pathlib import Path, PurePosixPath
 from mythic_paths import private_data_root
 from typing import Any, BinaryIO
 
+from mythic_defense.ast_scanner import decode_python_source
+
 from .local_review import redact_source
 
 SCHEMA_VERSION = 1
@@ -57,6 +59,9 @@ INTAKE_RECORD_FIELDS = frozenset(
 )
 MAX_INPUTS = 32
 MAX_FILES = 512
+# A shallow directory-depth ceiling complements the global entry/file ceiling.
+# It prevents a user-supplied tree from causing pathological traversal depth.
+MAX_DIRECTORY_DEPTH = 16
 MAX_FILE_BYTES = 32 * 1024 * 1024
 # Firmware and disk-image members commonly exceed the ordinary source-file
 # ceiling. Keep top-level file intake unchanged and allow larger members only
@@ -298,6 +303,12 @@ CONTRADICTIONS = (
 FILE_REFERENCE = re.compile(
     r"(?<![A-Za-z0-9_])([A-Za-z0-9_.-]+(?:[/\\][A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10}|"
     r"[A-Za-z0-9_.-]+\.(?:py|pyi|js|ts|json|txt|md|csv|pem|key|elf|bin|pcap|pcapng|evtx|dmp|mem|dll|exe|so|o|class|apk|wasm|zip|tar|gz|7z|rar|toml|yaml))\b",
+    re.IGNORECASE,
+)
+_ABSOLUTE_FILE_REFERENCE = re.compile(
+    r"(?<![A-Za-z0-9_:])((?:[A-Za-z]:[\\/]|/)[^\r\n\"'<>|?*]+?\.(?:"
+    r"py|pyi|js|ts|json|txt|md|csv|pem|key|elf|bin|pcap|pcapng|evtx|dmp|mem|dll|exe|so|o|class|apk|wasm|zip|tar|gz|7z|rar|toml|yaml"
+    r"))(?=[\"'\s,;:)]|$)",
     re.IGNORECASE,
 )
 
@@ -1097,7 +1108,8 @@ def _metadata_for_file(path: Path, relative: str) -> dict[str, Any]:
             metadata["malformed_manifest"] = True
     if filename == "setup.py" and sample and not sample_truncated:
         try:
-            tree = ast.parse(sample, filename=filename)
+            source = decode_python_source(path.read_bytes())
+            tree = ast.parse(source, filename=filename)
             names: set[str] = set()
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
@@ -1126,7 +1138,7 @@ def _metadata_for_file(path: Path, relative: str) -> dict[str, Any]:
                             and (match := re.match(r"\s*([A-Za-z0-9_.-]+)", item))
                         )
             metadata["declared_python_dependencies"] = sorted(names)[:256]
-        except SyntaxError:
+        except (OSError, SyntaxError, UnicodeError, LookupError, ValueError):
             metadata["malformed_manifest"] = True
     if (
         _is_dependency_manifest_name(filename)
@@ -1170,9 +1182,9 @@ def _python_imports(blob: Path) -> tuple[set[str], str | None]:
     if blob.stat().st_size > 1024 * 1024:
         return set(), "source_exceeds_static_parse_limit"
     try:
-        source = blob.read_text(encoding="utf-8-sig", errors="replace")
+        source = decode_python_source(blob.read_bytes())
         tree = ast.parse(source, filename=blob.name)
-    except (OSError, SyntaxError, ValueError):
+    except (OSError, SyntaxError, UnicodeError, LookupError, ValueError):
         return set(), "python_source_parse_error"
     imports: set[str] = set()
     for node in ast.walk(tree):
@@ -1404,6 +1416,11 @@ def _iter_directory_files(root: Path) -> tuple[list[Path], list[dict[str, str]]]
             skipped.append({"path": ".", "reason": "directory_scan_limit_reached"})
             return files, skipped
         current_path = Path(current)
+        try:
+            current_depth = len(current_path.relative_to(root).parts)
+        except ValueError:
+            skipped.append({"path": ".", "reason": "directory_resolved_outside_input_root"})
+            return files, skipped
         retained_dirs: list[str] = []
         for name in sorted(directories):
             if len(files) + len(skipped) >= MAX_FILES:
@@ -1431,6 +1448,13 @@ def _iter_directory_files(root: Path) -> tuple[list[Path], list[dict[str, str]]]
                         "reason": "generated_or_vendor_directory_excluded",
                     }
                 )
+            elif current_depth >= MAX_DIRECTORY_DEPTH:
+                skipped.append(
+                    {
+                        "path": child.relative_to(root).as_posix(),
+                        "reason": "directory_depth_limit_reached",
+                    }
+                )
             else:
                 retained_dirs.append(name)
         directories[:] = retained_dirs
@@ -1439,6 +1463,14 @@ def _iter_directory_files(root: Path) -> tuple[list[Path], list[dict[str, str]]]
                 skipped.append({"path": ".", "reason": "directory_file_limit_reached"})
                 return files, skipped
             child = current_path / name
+            if len(child.relative_to(root).parts) > MAX_DIRECTORY_DEPTH:
+                skipped.append(
+                    {
+                        "path": child.relative_to(root).as_posix(),
+                        "reason": "directory_depth_limit_reached",
+                    }
+                )
+                continue
             if _is_link_like(child):
                 skipped.append(
                     {
@@ -1886,7 +1918,18 @@ def create_intake(
         issues.append("dependency_manifest_not_detected")
 
     redacted_instructions = redact_source(instructions)[:MAX_INSTRUCTIONS_CHARS]
-    referenced = sorted(set(FILE_REFERENCE.findall(redacted_instructions)))
+    absolute_matches = list(_ABSOLUTE_FILE_REFERENCE.finditer(redacted_instructions))
+    absolute_spans = [match.span(1) for match in absolute_matches]
+    referenced = [match.group(1).rstrip(".,;:)") for match in absolute_matches]
+    referenced.extend(
+        match.group(1)
+        for match in FILE_REFERENCE.finditer(redacted_instructions)
+        if not any(
+            match.start(1) < end and match.end(1) > start
+            for start, end in absolute_spans
+        )
+    )
+    referenced = sorted(set(referenced))
     normalized_inventory = {path.replace("\\", "/").lower() for path in inventory_paths}
     inventory_basenames = {Path(path).name.lower() for path in inventory_paths}
     missing_references = []

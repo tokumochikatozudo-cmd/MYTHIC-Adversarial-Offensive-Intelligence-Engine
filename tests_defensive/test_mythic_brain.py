@@ -412,7 +412,7 @@ def test_agent_and_legacy_commands_enter_the_current_console(
     mythic.main()
 
     captured = capsys.readouterr()
-    assert "MYTHIC Interactive Red-Team Agent" in captured.out
+    assert "MYTHIC Interactive Goal Agent" in captured.out
     assert "MYTHIC agent console closed" in captured.out
     if command == "legacy":
         assert "compatibility alias" in captured.out
@@ -423,15 +423,159 @@ def test_agent_console_treats_unknown_text_as_a_question_not_a_shell_command(
 ) -> None:
     commands = iter(["whoami", "exit"])
     questions: list[str] = []
+    contexts: list[list[str] | None] = []
+
+    def capture_question(
+        question: str, *, conversation_context: list[str] | None = None
+    ) -> None:
+        questions.append(question)
+        contexts.append(conversation_context)
+
     monkeypatch.setattr(sys, "argv", ["mythic.py", "agent"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(commands))
-    monkeypatch.setattr(mythic, "_agent_ask", questions.append)
+    monkeypatch.setattr(mythic, "_agent_ask", capture_question)
+    monkeypatch.setattr(
+        "mythic_brain.agent_task_router.route_complete_htb_request",
+        lambda *_args, **_kwargs: None,
+    )
 
     mythic.main()
 
     captured = capsys.readouterr()
     assert questions == ["whoami"]
+    assert contexts == [["whoami"]]
     assert "MYTHIC agent console closed" in captured.out
+
+
+def test_agent_console_routes_natural_language_review_as_a_goal_not_cli_command(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commands = iter(["Review the attached project files and summarize the main issues.", "exit"])
+    routed_contexts: list[list[str]] = []
+
+    def route_goal(context: list[str], **_kwargs):
+        routed_contexts.append(context)
+        return {
+            "handled": True,
+            "status": "goal_recorded",
+            "goal_status": "needs_artifact_input",
+            "goal_id": "goal-00000000000000000000000000000000",
+            "artifact_count": 0,
+            "candidate_count": 1,
+            "issues": [],
+            "message": "Goal recorded; provide the relevant local file or folder.",
+        }
+
+    monkeypatch.setattr(sys, "argv", ["mythic.py", "agent"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(commands))
+    monkeypatch.setattr(
+        "mythic_brain.agent_task_router.route_complete_htb_request",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr("mythic_brain.goal_interface.route_goal_request", route_goal)
+    monkeypatch.setattr(
+        "mythic_brain.goal_guidance.run_guided_goal",
+        lambda *_args, **_kwargs: {
+            "status": "not_runnable",
+            "resolution_status": "unsupported",
+            "goal": {},
+            "resolution": {
+                "status": "unsupported",
+                "missing_inputs": [],
+                "limitations": ["No registered task class currently matches this goal."],
+            },
+            "execution_started": False,
+            "network_access": False,
+        },
+    )
+    monkeypatch.setattr(
+        "mythic_brain.agent_task_router.route_complete_ctf_static_request",
+        lambda *_args, **_kwargs: None,
+    )
+
+    mythic.main()
+
+    captured = capsys.readouterr()
+    assert routed_contexts == [["Review the attached project files and summarize the main issues."]]
+    assert "Goal recorded; provide the relevant local file or folder." in captured.out
+    assert "I do not currently have a registered, tested method for this task." in captured.out
+    assert "No workflow was run" in captured.out
+    assert "MYTHIC agent console closed" in captured.out
+
+
+def test_goal_cli_show_resolve_and_resolution_show_are_available(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("MYTHIC_DATA_DIR", str(tmp_path / "private-data"))
+    from mythic_brain.goal_interface import create_goal
+
+    goal = create_goal("Build a small offline parser for supplied log files.")
+
+    mythic.main(["goal", "show", goal["goal_id"]])
+    shown = capsys.readouterr().out
+    assert goal["goal_id"] in shown
+    assert "awaiting_capability_resolution" in shown
+
+    mythic.main(["goal", "resolve", goal["goal_id"]])
+    resolved = capsys.readouterr().out
+    assert '"status": "unsupported"' in resolved
+    assert '"execution_started": false' in resolved
+
+    from mythic_brain.capability_resolver import resolve_goal
+
+    receipt = resolve_goal(goal["goal_id"])
+    mythic.main(["goal", "resolution-show", receipt["resolution_id"]])
+    reloaded = capsys.readouterr().out
+    assert receipt["resolution_id"] in reloaded
+    assert '"status": "unsupported"' in reloaded
+
+
+def test_agent_advisory_prompt_receives_registered_adapter_facts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    captured: dict[str, str] = {}
+
+    monkeypatch.setattr(
+        "mythic_brain.adapter_dispatch.adapter_catalog",
+        lambda: {
+            "adapters": [
+                {
+                    "task_class_id": "ctf_static_artifact_review",
+                    "adapter_id": "ctf_static_artifact_review",
+                    "validation_status": "unit_and_regression_tested",
+                    "scope_kind": "verified_local_intake",
+                    "capability_contracts": [
+                        {"capability_id": "ctf_static_artifact_analysis"}
+                    ],
+                }
+            ]
+        },
+    )
+
+    def fake_chat(system_prompt: str, prompt: str, **kwargs):
+        captured["system_prompt"] = system_prompt
+        captured["prompt"] = prompt
+        return {
+            "provider": "test",
+            "model": "fixture",
+            "duration_ms": 1,
+            "content": "The registered local CTF adapter is available for offline triage.",
+        }
+
+    monkeypatch.setattr(ollama_client, "chat_local_model", fake_chat)
+    mythic._agent_ask(
+        "What can MYTHIC do with a local Pwn challenge archive?",
+        conversation_context=["The operator supplied pwn_void.zip."],
+    )
+
+    assert "ctf_static_artifact_review" in captured["prompt"]
+    assert "ctf_static_artifact_analysis" in captured["prompt"]
+    assert "verified_local_intake" in captured["prompt"]
+    assert "does NOT mean the MYTHIC host lacks those capabilities" in captured["system_prompt"]
+    assert "model itself has no direct shell" in captured["system_prompt"]
+    assert "arbitrary" in captured["system_prompt"]
+    assert "pwn_void.zip" in captured["prompt"]
+    assert "registered local CTF adapter is available" in capsys.readouterr().out
 
 
 def test_agent_console_routes_registered_commands_through_main(

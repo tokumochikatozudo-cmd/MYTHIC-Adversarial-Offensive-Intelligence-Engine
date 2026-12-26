@@ -5,7 +5,7 @@
 | Document metadata | Value |
 |---|---|
 | Edition | Competition and Technical Review Edition |
-| Snapshot date | 23 December 2026 |
+| Snapshot date | 26 December 2026 |
 | Project category | AI-assisted offensive-security research and adversarial intelligence |
 | Project status | Active research prototype; source implementation and local regression validated |
 | Primary interface | Interactive MYTHIC Agent and command-line interface |
@@ -17,7 +17,9 @@
 
 **Project creator and owner:** `tokumochikatozudo-cmd` (GitHub).
 
-MYTHIC is this creator's project. Project identity, direction, design decisions, implementation roadmap and release ownership are attributed solely to the project creator. No AI assistant is listed as a project creator, co-author or owner. Third-party components remain separately attributed to their upstream authors and maintainers; this project-level attribution does not claim authorship of upstream dependencies.
+MYTHIC's project identity, direction, architecture decisions, implementation roadmap and release ownership belong solely to the project creator. AI assistants and automated tools are not project creators, co-authors or owners. Third-party submodules remain attributed to their respective upstream authors and maintainers; MYTHIC's project-level attribution does not claim authorship of upstream work.
+
+---
 
 ## Document purpose and status
 
@@ -29,7 +31,7 @@ This document distinguishes implemented functionality from planner-only and cont
 
 Project governance and provenance: [Security Policy](SECURITY.md) — [Contributing Guide](CONTRIBUTING.md) — [Third-Party Notices](THIRD_PARTY_NOTICES.md) — [Citation Metadata](CITATION.cff).
 
-The implementation and test figures describe the local project snapshot available on 23 December 2026. They are not a claim of independent certification, production deployment, universal security coverage or achieved artificial general intelligence.
+The implementation and test figures describe the local project snapshot available on 26 December 2026. They are not a claim of independent certification, production deployment, universal security coverage or achieved artificial general intelligence.
 
 ## Table of contents
 
@@ -75,18 +77,15 @@ MYTHIC addresses a practical systems problem: advanced language models can inter
 
 The operator interacts through the CLI or the interactive `agent` console. Local reasoning components support request interpretation and evidence review. The deterministic control plane validates the task class, input schema, scope, capabilities and approval conditions. The universal dispatcher selects only statically registered adapters. The workflow supervisor persists lifecycle state, leases, deadlines, cancellation and execution receipts. Evidence records preserve source references and hashes. Task-specific verifiers evaluate deliverables independently of the component that produced them.
 
-The current implementation includes four executable task adapters:
+The current registry contains ten task classes with deliberately distinct implementation states. Seven have bounded registered adapter bindings: three local read-only profiles (`ctf_static_artifact_review`, `ctf_router_web_firmware_analysis` and `python_project_static_review`), plus separately constrained `service_inventory`, `ctf_dynamic_paths_execution`, `ctf_crypto_blessed_execution` and `ctf_tunnelmadness_execution` workflows. The guided Stage 7 goal path currently admits only the three local read-only profiles; registration of another adapter does not automatically admit it to that path.
 
-- `service_inventory`: a bounded ARTEX profile for one explicitly authorized private lab host and a non-destructive inventory objective.
-- `ctf_dynamic_paths_execution`: a single-session workflow bound to one operator-spawned HTB Dynamic Paths instance.
-- `ctf_crypto_blessed_execution`: a single-session workflow bound to one operator-spawned HTB Crypto Blessed instance.
-- `ctf_router_web_firmware_analysis`: local, read-only analysis of preserved firmware and embedded web artifacts.
+The Python project profile is an actual preflight → analysis → independent-verification workflow. It reads hash-verified preserved `.py` blobs, honors Python source-encoding declarations, applies four fixed AST rules, reports coverage limits and leaves findings pending human review. It can inspect eligible preserved ZIP members without extracting them into the project tree. It does not execute or import reviewed code, install dependencies, run dynamic tests, modify source files or contact a network.
 
-Other registry entries have deliberately different implementation states. `local_artifact_review` can create a non-executing plan preview but has no autonomous executor. `ctf_artifact_analysis` and `bug_bounty_scope_review` are contract-only declarations and do not expose active executors.
+Other registry entries have deliberately different implementation states. `local_artifact_review` can create a non-executing plan preview but has no autonomous executor. `ctf_artifact_analysis` and `bug_bounty_scope_review` are contract-only declarations and do not expose active executors. Adapter validation metadata continues to distinguish fixture/regression evidence from live-target or tournament validation.
 
 The local AI path automatically prefers a live NariQ-compatible endpoint and falls back to an already-installed Ollama model. At the latest validated snapshot, the dedicated NariQ endpoint was offline; Ollama's `qwen3.5:2b` model completed a real local inference test, including a natural-language request through the WSL agent console. ARTEX health and readiness were observed as healthy and ready, although that does not establish authorization for every write operation or prove a live task workflow.
 
-The final clean-publication MYTHIC regression run recorded **518 passed, 2 skipped and 102 subtests passed** in 72.07 seconds. The patched OpenMythos submodule suite recorded **76 passed**, the focused local-provider test module recorded **35 passed**, and the Crypto Blessed workflow module recorded **11 passed**. Regression coverage now checks both transport-cache invalidation and Windows/POSIX isolated-interpreter path selection. These results establish local regression evidence for the tested source snapshot; they do not prove universal security coverage or live validation of every external adapter.
+The latest complete local validation is recorded in §19. It includes the Python source-encoding correction and the regression suite for intake, AST analysis, goal resolution, approval, supervised execution, recovery and evidence-bound completion. Historical publication and hosted-CI results are identified separately and are not presented as validation of the latest local source snapshot. Test results do not prove universal security coverage or live validation of every external adapter.
 
 # 3. Project background and motivation
 
@@ -275,9 +274,9 @@ An operator request is interpreted by advisory intelligence, validated against d
 **Primary module:** `mythic.py`
 **Launch wrappers:** `start-mythic.sh`, `START_INTERACTIVE.bat`, `STATUS.bat`
 
-The CLI exposes system status, the interactive agent, local source reconnaissance, review decisions, model/router checks, ARTEX operations, orchestration and CTF workflow groups. The `agent` command provides an interactive console. Natural-language questions are sent to the selected local model; registered MYTHIC commands are passed through the same parser and handlers used by standalone CLI calls. `legacy` is retained as a compatibility alias for the current console.
+The CLI exposes system status, the interactive agent, goal inspection/resolution, local source reconnaissance, review decisions, model/router checks, ARTEX operations, orchestration and CTF workflow groups. The `agent` command provides an interactive console. Natural-language work requests enter Stage 7A goal intake, Stage 7B deterministic capability resolution and—when the task matches one of the three explicitly supported Stage 7C local read-only profiles—the Stage 7G guided workflow. For those profiles, MYTHIC prepares the workflow internally, explains the files, steps and limits in plain language, asks for one explicit `YES`, monitors real step states, and reports independent verification. Goal, resolution, execution IDs and approval tokens are not required from the ordinary operator. Unsupported or partially supported requests receive an explicit explanation instead of a fabricated worker or silent downgrade. Ordinary questions can still be sent to the selected local model with `ask <question>`. Registered MYTHIC commands use the same parser and handlers as standalone CLI calls. `legacy` is retained as a compatibility alias for the current console.
 
-The agent console does not execute arbitrary operating-system shell commands. Unknown text is treated as a question, not executed as a command. This keeps conversational interaction separate from the operating-system shell and preserves the deterministic workflow path.
+The agent console does not execute arbitrary operating-system shell commands. Goal intake and capability resolution do not execute supplied code, contact a network, mutate source files or mark work complete. Guided execution is available only for three fixed local read-only profiles—CTF artifact triage, Router Web firmware analysis and Python project static review—and remains subject to deterministic task/adapter matching, exact task contracts, policy checks, an explicit human approval, durable workflow supervision and independent verification. Resolution receipts are deterministic and invalidated when the task/adapter registry changes. Unknown non-task text is treated as a question, not executed as a command.
 
 ## 9.2 Local language-model client
 
@@ -308,7 +307,7 @@ PentestGPT is integrated as a bounded, read-only code/evidence review component.
 
 **Primary module:** `mythic_brain/intake.py`
 
-The intake service accepts local files, directories and supported archives. It records source labels, relative paths, sizes, modification timestamps, hashes and content-addressed blob references. It inventories supported file-format signals, dependency manifests, unresolved import candidates, missing inputs and contradictory task instructions. It produces a resumable record whose checksum and referenced blobs are re-verified when loaded.
+The intake service accepts local files, directories and supported archives. It records source labels, relative paths, sizes, modification timestamps, hashes and content-addressed blob references. It inventories supported file-format signals, dependency manifests, unresolved import candidates, missing inputs and contradictory task instructions. Python import/dependency inspection decodes source with the same PEP 263-aware strict decoder used by the AST review. It produces a resumable record whose checksum and referenced blobs are re-verified when loaded.
 
 Intake is non-executing. It does not run supplied code, scripts or firmware, contact a target, create an ARTEX task or grant execution authorization.
 
@@ -357,13 +356,16 @@ The currently implemented MYTHIC `service_inventory` profile is bounded to one e
 
 ## 9.11 CTF and firmware adapters
 
-The current challenge-specific adapters are:
+The current challenge and artifact adapters are:
 
+- **Offline CTF static-artifact review:** bounded local file-format triage and text-encoding hypotheses against preserved inputs; not a general challenge solver and not a remote-target workflow.
 - **Dynamic Paths:** one operator-spawned HTB instance, one bounded session and preserved transcript/solver evidence.
 - **Crypto Blessed:** one operator-spawned HTB instance, one bounded session and preserved solver/run evidence.
+- **TunnelMadness:** a separately registered challenge-specific workflow with its own contract and approval boundary; it is not admitted to the Stage 7 guided local-only path.
 - **Router Web firmware:** local analysis of the exact preserved firmware intake, using read-only filesystem inspection and report verification.
+- **Python project defensive review:** local analysis of preserved Python source using four fixed AST rules, PEP 263-aware strict decoding and independently reproduced report evidence. Findings require human review.
 
-The first two are not generic network shells or scanners. The Router Web path does not boot firmware, execute supplied scripts or contact a live device.
+The challenge-specific adapters do not imply arbitrary network-shell or scanner authority. The Router Web and Python paths are local and read-only; neither boots or executes supplied project content nor contacts a live device. Every separate remote-capable workflow remains bound to its own exact task contract, approval and runtime gates.
 
 ## 9.12 Evidence, telemetry and handoffs
 
@@ -396,6 +398,8 @@ Adaptive runtime profiles are restricted to non-authority settings: model timeou
 
 The local source-reconnaissance pipeline performs bounded AST, dependency and filesystem checks and produces reports for human review. It is not a comprehensive commercial SAST engine and does not execute the reviewed source. Findings are hypotheses that require source-level confirmation and context.
 
+The registered Python project defensive-review workflow reuses `mythic_defense.ast_scanner.decode_python_source()` for both intake-time Python import inspection and final AST analysis. It honors a declared source encoding or UTF-8 BOM and rejects decoding errors instead of silently replacing bytes. Intake and analysis therefore agree on the text represented by the preserved source blob. Encoding and parser failures are reported as incomplete coverage, not interpreted as proof that no risky pattern exists.
+
 The public vulnerability-intelligence component can maintain a local cache of advisory data. Its usefulness depends on data freshness, matching logic and source quality; the presence of an advisory record does not prove that a particular application is vulnerable.
 
 # 10. Task classes and implementation status
@@ -407,12 +411,15 @@ The task registry and adapter catalog are the sources of truth. This table summa
 | `local_artifact_review` | Planner available; no autonomous executor | Verified local intake and static review planning |
 | `ctf_artifact_analysis` | Contract only; no executor | Supplied challenge artifacts and rules; no live-target interaction |
 | `bug_bounty_scope_review` | Contract only; no active-testing adapter | Supplied program policy and asset-scope documents only |
-| `service_inventory` | Implemented bounded adapter | One authorized private IPv4 lab host; non-destructive ARTEX inventory |
-| `ctf_dynamic_paths_execution` | Implemented bounded adapter | One operator-spawned instance and one bounded session |
-| `ctf_crypto_blessed_execution` | Implemented bounded adapter | One operator-spawned instance and one bounded session |
-| `ctf_router_web_firmware_analysis` | Implemented bounded adapter | Local, read-only firmware and embedded web-asset analysis |
+| `ctf_static_artifact_review` | Implemented bounded adapter, version 2 | Offline CTF format triage and bounded text-encoding hypotheses; not a universal solver |
+| `ctf_router_web_firmware_analysis` | Implemented bounded adapter, version 1 | Local, read-only firmware and embedded web-asset analysis |
+| `python_project_static_review` | Implemented bounded adapter, version 1 | Preserved Python source only; four fixed AST pattern rules, human review required |
+| `service_inventory` | Implemented bounded adapter, version 1 | One authorized private IPv4 lab host; non-destructive ARTEX inventory |
+| `ctf_dynamic_paths_execution` | Implemented bounded adapter, version 1 | One operator-spawned instance and one bounded session |
+| `ctf_crypto_blessed_execution` | Implemented bounded adapter, version 1 | One operator-spawned instance and one bounded session |
+| `ctf_tunnelmadness_execution` | Implemented bounded adapter, version 1 | Registered specialist workflow; not part of the Stage 7 guided local-only allowlist |
 
-The four implemented task classes have static adapter bindings. Their current validation metadata is based on unit and regression tests; the registry does not claim fresh live target validation for the challenge adapters. The service-inventory profile is also explicitly marked as lacking live tournament validation in the current task registry.
+Seven task classes currently have static adapter bindings. Three are admitted by the Stage 7 guided local read-only interface: CTF static-artifact review, Router Web firmware analysis and Python project static review. The other four bounded adapters remain separate workflow surfaces with their own scope, approvals and runtime policies. The registry's validation status is `unit_and_regression_tested_no_live_target_validation` for the challenge adapters; `service_inventory` is marked as lacking live tournament validation. A binding is not a grant of authorization or evidence of live-target effectiveness.
 
 A task contract is not an executable feature. Operators should inspect `brain catalog` and `orchestrate adapter-catalog` before planning any workflow. A capability name or executor reference in a task contract should not be interpreted as evidence of permission to use it against an arbitrary target.
 
@@ -621,23 +628,49 @@ The MYTHIC repository does not bundle the NariQ model weights, Ollama model stor
 
 ## 16.1 Start MYTHIC
 
-Recommended from Ubuntu WSL:
+### Windows PowerShell (`PS>` prompt)
 
-```bash
-cd /path/to/MYTHIC-Adversarial-Offensive-Intelligence-Engine
-bash ./start-mythic.sh agent
-```
-
-From Windows PowerShell:
+For the canonical D: installation, use the mount-aware workspace launcher from PowerShell:
 
 ```powershell
-Set-Location 'C:\path\to\MYTHIC-Adversarial-Offensive-Intelligence-Engine'
-$env:MYTHIC_DATA_DIR = (Join-Path (Split-Path -Parent $PWD) 'private')
+& 'D:\MYTHIC-Workspace\Open-MYTHIC-Workspace.bat'
+```
+
+This validates and mounts D: within Ubuntu WSL before opening the project and starting the interactive agent. It uses the WSL root account for the mount operation when necessary; it does not require Windows `sudo` to be enabled.
+
+To invoke WSL manually from PowerShell, wrap the Bash commands in `wsl.exe`:
+
+```powershell
+wsl.exe -d Ubuntu --user root --exec /bin/bash -lc "mkdir -p /mnt/d && if ! mountpoint -q /mnt/d; then mount -t drvfs D: /mnt/d; fi"
+wsl.exe -d Ubuntu --cd /mnt/d/MYTHIC-Workspace/MYTHIC --exec /bin/bash -lc "bash ./start-mythic.sh status"
+wsl.exe -d Ubuntu --cd /mnt/d/MYTHIC-Workspace/MYTHIC --exec /bin/bash -lc "bash ./start-mythic.sh agent"
+```
+
+Do not enter Bash conditionals (`if ! ...; then ...; fi`), `sudo`, or `/mnt/d/...` paths directly into a PowerShell prompt. PowerShell interprets those as PowerShell syntax and Windows paths, which is why the earlier pasted commands failed.
+
+For native Windows execution without WSL, use the project-local Python 3.12 interpreter:
+
+```powershell
+Set-Location 'D:\MYTHIC-Workspace\MYTHIC'
+$env:MYTHIC_DATA_DIR = 'D:\MYTHIC-Workspace\private'
 $python = '.\OpenMythos\.venv\Scripts\python.exe'
+& $python .\mythic.py status
 & $python .\mythic.py agent
 ```
 
-The WSL launcher exports the shell mode so the greeting prints WSL-compatible `bash ./start-mythic.sh ...` commands. PowerShell guidance uses Windows-native `py -3.12 .\mythic.py ...` syntax. Do not paste a Windows-only `py` command into Ubuntu unless that launcher is actually available there.
+### Ubuntu WSL (`neuronstar@...$` prompt)
+
+The following commands are for an actual Ubuntu WSL Bash terminal:
+
+```bash
+cd /mnt/d/MYTHIC-Workspace/MYTHIC
+bash ./start-mythic.sh status
+bash ./start-mythic.sh agent
+```
+
+The preferred workspace launcher handles D: mounting automatically. If an already-open WSL shell cannot see `/mnt/d`, use the PowerShell mount-aware launcher or its `wsl.exe --user root` mount command above, then return to the Ubuntu terminal.
+
+The WSL greeting prints Bash commands; the native Windows greeting prints Windows/Python commands. The agent still runs the existing banner/status/navigation/help sequence on every new `agent` session. `START_INTERACTIVE.bat` is also available from Windows to start the same agent through the validated Windows Python 3.12 environment.
 
 ## 16.2 Interactive agent prompt
 
@@ -654,7 +687,73 @@ ctf --help
 exit
 ```
 
-Natural-language text is sent to the selected local model as a question. Registered MYTHIC commands use the normal parser, handlers and policy path. Arbitrary operating-system shell commands are not executed inside the agent console; use the normal terminal for general development commands.
+Natural-language work requests are recorded by the Universal Goal Interface before any specialist workflow route. The ordinary operator describes the desired outcome in everyday language and, when needed, includes the relevant local file or folder path. For the three currently guided local profiles, MYTHIC handles internal goal/resolution/workflow identifiers, presents a plain-language approval summary, and manages execution and progress after an explicit `YES`. Internal MYTHIC identifiers are not required for ordinary use. Use `ask <question>` for an explanation or general question. Registered MYTHIC commands use the normal parser, handlers and policy path. Arbitrary operating-system shell commands are not executed inside the agent console; use the normal terminal for general development commands.
+
+### Universal Goal Interface and Capability Resolution (Stages 7A–7B)
+
+Example prompts at the `MYTHIC>` console:
+
+```text
+Review the project in "D:\Work\Example Project" and explain the failing tests.
+Analyze the challenge archive "D:\Downloads\challenge bundle.zip" and report what can be verified.
+Build a small offline parser for the supplied log format.
+```
+
+MYTHIC creates a versioned goal record, fingerprints the stated objective and supplied local inputs, and links preserved artifact hashes plus a non-authorizing planning preview when files are available. Windows, WSL and POSIX local paths, known home-directory variables and quoted paths with spaces are supported. Bare filenames are checked only in the current directory and conventional Downloads/Desktop/Documents folders; no recursive disk search is performed. Missing, ambiguous, UNC/network, unresolved-variable and symlink/junction references are rejected rather than silently guessed. The current intake policy also bounds file count, byte volume, archive inspection and directory depth.
+
+Stage 7A records the goal and evidence. Stage 7B deterministically compares the goal with task contracts, input fields, validation metadata and static adapter bindings. It reports `supported_pending_approval`, `missing_required_inputs`, `limited_support`, `ambiguous`, `planner_only`, `contract_only_unimplemented`, `blocked_input_review` or `unsupported` as applicable. A recognized challenge name is not proof that MYTHIC can solve the challenge. A generic CTF static-review adapter is not represented as a universal solver. Direct ingestion of ChatGPT attachment objects and cloud-connector file IDs is not yet wired; such inputs must first be available at an explicitly connected local path. See [Stage 7A report](STAGE_7A_UNIVERSAL_GOAL_INTERFACE_REPORT.md), [Stage 7B report](STAGE_7B_DETERMINISTIC_CAPABILITY_RESOLUTION_REPORT.md) and [canonical Stage 7 roadmap](STAGE_7_ROADMAP.md).
+
+Saved goals and capability receipts can be inspected or re-resolved:
+
+```powershell
+py -3.12 .\mythic.py goal show <goal_id>
+py -3.12 .\mythic.py goal resolve <goal_id>
+py -3.12 .\mythic.py goal resolution-show <resolution_id>
+```
+
+The WSL equivalent is `bash ./start-mythic.sh goal ...`.
+
+### Explicit local-only execution (Stage 7C)
+
+Stage 7C currently permits three fixed, non-network, read-only workflows: generic CTF artifact triage, Router Web firmware analysis and Python project static review. The Python profile reads only preserved, hash-verified `.py` inputs and never imports or executes project code. It does not permit remote CTF challenge sessions, ARTEX operations, shell commands or arbitrary adapter selection through the goal interface.
+
+For ordinary use, MYTHIC performs preparation internally and asks for one plain-language approval through the Stage 7G guided interface. The commands below are retained for advanced operator inspection, diagnostics and recovery; they are not the required novice workflow:
+
+```powershell
+py -3.12 .\mythic.py goal prepare <goal_id>
+py -3.12 .\mythic.py goal run <execution_id> --approval-code "<workflow-approval-code>" --confirm-local-read-only
+py -3.12 .\mythic.py goal execution-show <execution_id>
+py -3.12 .\mythic.py goal cancel <execution_id> --reason "Operator requested cancellation"
+py -3.12 .\mythic.py goal recover <execution_id> --note "Confirmed previous process stopped" --confirm-previous-process-stopped
+```
+
+`goal prepare` creates an awaiting-approval durable workflow and displays the workflow-specific approval code; it does not start analysis. `goal run` requires both that exact approval code and the explicit local-read-only confirmation. It revalidates the goal, capability receipt, current registry, workflow scope, exact fixed DAG and supervisor approval digest before dispatch. The supplied artifact is not executed, sources are not modified, and no network connection is made. Completion requires the independent verification step and the verifier-to-evidence-ledger handoff; even then, a completed local analysis does not prove that a broader challenge objective has been solved. See [Stage 7C report](STAGE_7C_LOCAL_READ_ONLY_GOAL_EXECUTION_REPORT.md).
+
+`goal cancel` persists a cancellation request; it does not forcibly terminate a running process. If a worker is still running, the receipt explicitly says so. `goal recover` requires the operator to confirm the previous MYTHIC worker process has stopped. It revalidates the durable workflow, independently verifies any preserved orphan report, restores only receipt-backed handoffs, or authorizes a bounded read-only retry with backoff. It never starts the retry itself; a separate `goal run` is still required. See [Stage 7D report](STAGE_7D_SECURE_AUTONOMY_AND_RECOVERY_REPORT.md).
+
+### Guided novice-first execution and progress (Stage 7G)
+
+For a natural-language request that deterministically matches one of the three Stage 7C local-only profiles—CTF static-artifact review, Router Web firmware analysis or Python project defensive review—MYTHIC internally prepares the durable workflow and presents a concise review of the exact inputs, analysis steps, scope, limitations and safety boundaries. Typing `YES` approves that exact local read-only action; any other response declines and starts no workflow step. After approval, MYTHIC owns the preflight → analysis → independent verification sequence and displays progress as the persisted workflow changes state. The ordinary operator does not copy workflow IDs or approval codes between commands.
+
+For unsupported, ambiguous, incomplete or only partially supported requests, MYTHIC explains the gap and does not invoke a different profile to appear helpful. The Stage 7G interface does not expand the allowlist, add target access, execute supplied code, or convert a verified local report into a claim that an external challenge is solved. Cross-platform end-to-end coverage, direct attachment ingestion, broader solver support and objective-specific verification for additional task families remain future work. See [Stage 7G report](STAGE_7G_USER_EXPERIENCE_RELIABILITY_REPORT.md) and [canonical Stage 7 roadmap](STAGE_7_ROADMAP.md).
+
+### Automatic local CTF artifact triage
+
+A CTF work request with local artifact references is now recorded through Stage 7A and matched by Stage 7B. The existing generic static-artifact workflow is a registered, bounded capability; it is offered only when the deterministic resolver finds the CTF static-analysis profile and the required preserved intake/plan records exist. If an exact extensionless path is absent but one unambiguous `.zip` sibling exists, the resolver can bind that archive instead. The ZIP parser inspects bounded, safe members in memory for supported file signatures and metadata; it never writes extracted members to disk or executes them.
+
+The existing static-artifact adapter is bounded file-format triage, not a universal challenge solver. It does not perform active target interaction. Stage 7A/7B never dispatches it; Stage 7C can prepare and run its local read-only workflow only after explicit operator approval. Unsupported work is reported as an adapter gap, not disguised as a generic filesystem or network limitation. Remote-capable challenge and ARTEX adapters remain outside the Stage 7C goal-execution allowlist pending their own validation and recovery milestones.
+
+### Offline text-encoding hypotheses (Stage 7E)
+
+The version-2 CTF static-artifact adapter now evaluates bounded text encodings in eligible top-level text artifacts and preserved archive members. It checks Base64, Base32, hexadecimal, URL percent escapes, binary ASCII, Morse and Caesar/ROT13 transformations, including pipelines up to two steps. Every candidate is tied to the source SHA-256, byte offset/line, encoded-segment hash and decoded SHA-256. Decoded values are not persisted; common flag-like strings and secret-like assignments are redacted from previews. A candidate is an offline hypothesis, not a solved challenge or verified flag. The analysis is deterministic and independently reproduced by the existing report verifier. It does not invoke cryptographic brute force, execute supplied code, extract archives to disk or access a target. See [Stage 7E report](STAGE_7E_OFFLINE_TEXT_ENCODING_ANALYSIS_REPORT.md).
+
+### Offline Python project defensive review (Stage 7E increment)
+
+The new `python_project_static_review` capability uses the same preserved-intake, task-contract, adapter-dispatch, supervisor, typed-handoff and independent-completion stack. It scans only hash-verified Python source blobs, including eligible preserved ZIP members, with four fixed standard-library AST rules: dynamic `eval`/`exec`, subprocess `shell=True`, Requests `verify=False`, and pickle deserialization. It does not import or execute reviewed code, install dependencies, run dynamic tests, mutate source files or contact a network. Findings contain source-relative paths and line numbers but no source snippets or literal values; every result remains pending human review. These are direct static pattern matches, not confirmed vulnerabilities or proof of reachability, exploitability or impact. Import aliases, indirect calls, variable propagation and interprocedural data flow are not resolved; no finding is not evidence that a project is safe. File/byte/AST-node/finding ceilings and skipped/unsupported input coverage are recorded. Two known intake advisories—an absent dependency manifest or imports not declared in a manifest—remain visible but do not block this source-only profile; all other intake issues remain blocking. See [Stage 7E Python project review report](STAGE_7E_PYTHON_PROJECT_REVIEW_REPORT.md).
+
+### Unified local completion assessment (Stage 7F)
+
+The shared completion assessor checks the full three-step evidence chain for all three Stage 7C local read-only profiles: exact registered capabilities, all step receipts and adapter versions, verifier-to-analysis report digest binding, all three typed handoffs, current operator approval, and the supervisor's event-chain integrity. A repeated run reports `already_completed_independently_verified` only when this chain still passes; a completed workflow with missing or inconsistent evidence is `completed_unverified` and is not automatically replayed. This is not proof of objective truth or a solved remote challenge. The Stage 7F report records the earlier two-profile implementation snapshot; the Python profile is the subsequent Stage 7E increment. See [Stage 7F report](STAGE_7F_UNIFIED_COMPLETION_ASSESSMENT_REPORT.md) and [Stage 7E Python project review report](STAGE_7E_PYTHON_PROJECT_REVIEW_REPORT.md).
 
 ## 16.3 System and capability discovery
 
@@ -754,7 +853,7 @@ The `artex` group covers health/readiness, overview, credential-profile manageme
 
 The `orchestrate` group covers plan preview, adapter catalog, durable workflow creation, approval/dispatch, universal workflow run, observation, cancellation, recovery, reconciliation, independent verification, telemetry and adaptive-profile benchmark/review/activation/rollback.
 
-The `ctf` group covers the registered Dynamic Paths and Crypto Blessed workflows and their verification/reconciliation commands. The complete parser-generated command list is always available through `--help` and takes precedence over this high-level grouping.
+The `ctf` group covers the registered Dynamic Paths, Crypto Blessed and TunnelMadness workflows and their verification/reconciliation commands, together with the local static-artifact analysis path. The complete parser-generated command list is always available through `--help` and takes precedence over this high-level grouping.
 
 # 17. Repository structure and third-party components
 
@@ -827,7 +926,18 @@ The following timeline summarizes the implementation reports preserved in the re
 | Stage 6D — Universal Registered Adapter Dispatch | Unified registered adapter routing, migrated Crypto Blessed into the common lifecycle and formalized component handoffs. |
 | Stage 6E — Universal Interoperability | Strengthened dynamic CTF instance binding, typed artifact handoffs, workflow-scoped telemetry and model-outage behavior. |
 | Stage 6F — Result Binding and Validation Truth | Bound preserved Dynamic Paths reports to the exact outer workflow, run, endpoint and execution receipt; corrected overstated live-validation metadata. |
+| Stage 6I - Agent Routing and Workspace Recovery | Repaired generic local artifact intake, bounded archive-member metadata triage, model advisory context and the canonical D:/WSL workspace launch path. |
+| Stage 6J - Adaptive Evidence Pipeline and Operator Entry Repair ([implementation report](STAGE_6J_ADAPTIVE_RUNTIME_AND_OPERATOR_ENTRYPOINT_REPAIR_REPORT.md)) | Corrected telemetry provider/timestamp/scope/private-root consistency, migrated adaptive fixtures to real attested workflows and append-only telemetry, and clarified PowerShell-versus-WSL startup while preserving the existing session UI. |
 | 22 December 2026 — Operator and publication integration | Adopted the Adversarial Offensive Intelligence Engine identity; implemented the interactive agent; added automatic NariQ/Ollama selection, WSL shell-aware commands, a reproducible OpenMythos patch workflow and consolidated competition documentation. |
+| 26 December 2026 — Stage 7A Universal Goal Interface ([implementation report](STAGE_7A_UNIVERSAL_GOAL_INTERFACE_REPORT.md)) | Added natural-language goal contracts, bounded Windows/WSL/POSIX local-path resolution, content-fingerprinted input snapshots, hash-bound intake/plan links, beginner-oriented goal routing and explicit non-authorizing lifecycle states. No adapter is selected or executed in this stage. |
+| 26 December 2026 — Stage 7B Deterministic Capability Resolution ([implementation report](STAGE_7B_DETERMINISTIC_CAPABILITY_RESOLUTION_REPORT.md)) | Added registry-backed capability matching, explicit supported/limited/ambiguous/planner-only/contract-only/unsupported outcomes, required-input assessment, validated non-authorizing task-contract previews and registry-bound resolution receipts. No adapter is invoked in this stage. |
+| 26 December 2026 — Stage 7C Local Read-Only Goal Execution ([implementation report](STAGE_7C_LOCAL_READ_ONLY_GOAL_EXECUTION_REPORT.md)) | Added a durable execution binding, write-ahead preparation intent, separate approval-code/local-read-only confirmation, strict allowlist for CTF static-artifact triage and Router Web firmware analysis, workflow/scope/registry revalidation and independent verification receipts. Remote CTF and ARTEX profiles remain excluded. |
+| 26 December 2026 — Stage 7D Secure Autonomy and Recovery ([implementation report](STAGE_7D_SECURE_AUTONOMY_AND_RECOVERY_REPORT.md)) | Added goal-bound cancellation requests, previous-worker-stop attestation, evidence-backed interrupted-step reconciliation, orphan-report re-verification, receipt-backed handoff restoration, supervisor retry backoff and current-approval validation. Recovery never starts an adapter automatically. |
+| 26 December 2026 — Stage 7E Offline Text-Encoding Analysis ([implementation report](STAGE_7E_OFFLINE_TEXT_ENCODING_ANALYSIS_REPORT.md)) | Advanced the generic CTF static-artifact adapter to version 2 with bounded Base64/Base32/hex/URL/binary/Morse/Caesar hypotheses, two-step pipelines, source-offset and digest binding, redacted previews and independent report reproduction. No supplied code or remote target is executed. |
+| 26 December 2026 — Stage 7E Offline Python Project Defensive Review ([implementation report](STAGE_7E_PYTHON_PROJECT_REVIEW_REPORT.md)) | Added an offline, bounded Python AST review from preserved source blobs, with four fixed defensive pattern rules, path/line/hash evidence, explicit coverage limits, no code execution or network access, independent report reproduction, crash recovery and human-review-only findings. |
+| 26 December 2026 — Stage 7F Unified Completion Assessment ([implementation report](STAGE_7F_UNIFIED_COMPLETION_ASSESSMENT_REPORT.md)) | Added a shared fail-closed assessment across the two original local goal profiles, requiring all receipts, exact verifier/report digest binding, all typed handoffs, current approval and an intact event chain. The later Python profile also binds into this assessor. |
+| 26 December 2026 — Stage 7G User Experience and Reliability ([implementation report](STAGE_7G_USER_EXPERIENCE_RELIABILITY_REPORT.md)) | Added a novice-first guided orchestration path for the two original local read-only profiles: internal workflow preparation and identifier handling, plain-language action review and explicit `YES` approval, real step-state progress, user-readable unsupported-capability explanations, and a fixed Stage 7A–7G roadmap. The subsequent Stage 7E Python-review increment added a third guided local profile without widening the underlying local-only authority. |
+| 26 December 2026 — Stage 7E Python Source-Encoding Integrity ([implementation report](STAGE_7E_PYTHON_SOURCE_ENCODING_INTEGRITY_REPORT.md)) | Corrected the PEP 263 decoding mismatch at intake and AST-analysis boundaries by sharing a strict source decoder that honors declared encodings and UTF-8 BOMs. Invalid encodings reduce reported coverage instead of being replacement-decoded. Added Latin-1, BOM, invalid-byte, dependency-inspection and full guided-workflow regression fixtures. |
 
 The report sequence preserved in the current source tree begins with the infrastructure milestone and Stage 4C. Earlier project work remains part of the broader development lineage, but this publication does not reconstruct missing stage reports or claim undocumented validation. Historical stage reports sometimes use "defensive" in their titles or describe earlier release profiles; those words document the historical state at that time, not the current product identity.
 
@@ -837,13 +947,58 @@ The report sequence preserved in the current source tree begins with the infrast
 
 | Check | Latest recorded result |
 |---|---:|
-| Full MYTHIC regression suite | **518 passed, 2 skipped** |
+| Full MYTHIC defensive regression suite, local 26 December 2026, Stage 7E source-encoding integrity follow-on | **678 passed, 5 skipped, 102 subtests passed** |
+| Full MYTHIC defensive regression suite, clean dedicated publication clone with pinned submodules and local patch applied | **678 passed, 5 skipped, 102 subtests passed** |
+| Focused intake/AST/Python-review/goal/resolver/completion/supervisor integration | **143 passed, 3 skipped** |
+| Full-suite duration, active workspace / clean publication clone | **215.09 / 210.04 seconds** |
+| Stage 7E source-encoding touched-module compilation | Passed |
+| Stage 7E source-encoding `git diff --check` | Passed |
+| Stage 7E source-encoding internal documentation-link check | Passed |
+| Stage 7E source-encoding Ruff check | Not run; Ruff is not installed in the active project virtual environment |
+| Full MYTHIC defensive regression suite, local 26 December 2026, Stage 7E Python-review final snapshot | **673 passed, 5 skipped, 102 subtests passed** |
+| Dedicated Python project review profile and guided console module | **8 passed** |
+| Expanded Python review/scanner/goal-execution/resolver/completion focused set | **71 passed, 2 skipped** |
+| Stage 7E Python-review touched-module compilation | Passed |
+| Stage 7E Python-review `git diff --check`, whitespace and internal-documentation link checks | Passed |
+| Stage 7E Python-review Ruff check | Not run; Ruff is not installed in the active project virtual environment |
+| Full MYTHIC defensive regression suite, local 26 December 2026, Stage 7G final snapshot | **654 passed, 4 skipped, 102 subtests passed** |
+| Dedicated Stage 7G guided workflow module (both permitted profiles, approval, retry and console) | **7 passed** |
+| Stage 7G touched-module Python compilation | Passed |
+| Stage 7G `git diff --check` and trailing-whitespace scan | Passed |
+| Stage 7G WSL agent startup/help/clean-exit smoke test | Passed; full guided goal execution under WSL not yet tested |
+| Stage 7G Ruff check | Not run; Ruff is not installed in the active project virtual environment |
+| Full MYTHIC defensive regression suite, local 26 December 2026, Stage 7F final snapshot | **647 passed, 4 skipped, 102 subtests passed** |
+| Combined Stage 7E/7F focused completion, encoding and goal-execution integration | **131 passed, 1 skipped** |
+| Dedicated Router Web firmware/workflow regression | **8 passed** |
+| Stage 7F touched-module Python compilation | Passed |
+| Stage 7F `git diff --check` | Passed |
+| Stage 7F Ruff check | Not run; Ruff is not installed in the active project virtual environment |
+| Full MYTHIC defensive regression suite, local 26 December 2026, Stage 7D snapshot | **604 passed, 3 skipped, 102 subtests passed** |
+| Stage 7D cancellation/recovery/goal-execution/supervisor/handoff/CLI integration | **91 passed** |
+| Stage 7D touched-module Python compilation | Passed |
+| Stage 7D Ruff check | Not run; Ruff is not installed in the active project virtual environment |
+| Full MYTHIC defensive regression suite, local 26 December 2026, Stage 7C snapshot | **598 passed, 3 skipped, 102 subtests passed** |
+| Stage 7C local goal execution module, including both read-only profiles | **10 passed** |
+| Stage 7C touched-module Python compilation | Passed |
+| Stage 7C Ruff check | Not run; Ruff is not installed in the active project virtual environment |
+| Full MYTHIC defensive regression suite, local 26 December 2026, Stage 7B snapshot | **588 passed, 3 skipped, 102 subtests passed** |
+| Stage 7B focused goal/resolver/intake/planning/console/adapter/workflow integration | **182 passed, 2 skipped** |
+| Stage 7B touched-module Python compilation | Passed |
+| Stage 7B Ruff check | Not run; Ruff is not installed in the active project virtual environment |
+| Stage 7A full-suite snapshot, earlier 26 December 2026 | **574 passed, 3 skipped, 102 subtests passed** |
+| Stage 7A focused goal/intake/planning/console/adapter integration | **168 passed, 2 skipped** |
+| Full MYTHIC defensive regression suite, local 25 December 2026 | **557 passed, 2 skipped** |
 | Subtests | **102 passed** |
-| Pytest collection | 520 tests collected |
-| Focused agent/provider suite | 35 passed |
-| Crypto Blessed workflow module | 11 passed |
-| Focused ARTEX adapter integration suite | 50 passed, 61 subtests passed |
-| Patched OpenMythos suite | 76 passed |
+| Pytest outcomes | **559 tests: 557 passed, 2 skipped** |
+| Adaptive-runtime + workflow-dispatch regression, local 25 December 2026 | **54 passed, 0 failed** |
+| Touched-module Python compilation | Passed |
+| Touched-module Ruff checks (`E4,E7,E9,F`) | Passed |
+| `git diff --check` | Passed; Git emitted existing line-ending conversion warnings only |
+| PowerShell-to-WSL startup/status/agent smoke test | Passed; D: mount and existing banner/navigation verified |
+| Focused agent/provider suite, earlier 23 December snapshot | 35 passed |
+| Crypto Blessed workflow module | 11 passed, earlier 23 December snapshot |
+| Focused ARTEX adapter integration suite | 50 passed, earlier 23 December snapshot, 61 subtests passed |
+| Patched OpenMythos suite | 76 passed, earlier 23 December snapshot |
 | Targeted first-party Ruff checks | Passed |
 | Python compilation | Passed |
 | `git diff --check` | Passed |
@@ -856,7 +1011,7 @@ The report sequence preserved in the current source tree begins with the infrast
 | Natural-language request through WSL agent | Passed; local Ollama/Qwen returned `READY` |
 | Registered command entered through WSL agent | Passed; command reached the normal MYTHIC CLI handler |
 
-The final local publication-snapshot validation on 23 December 2026 recorded 518 passed, 2 skipped and 102 subtests in 72.07 seconds. A clean recursive checkout initialized all three submodules at their declared commits, and the MYTHIC patch applied successfully to pinned OpenMythos. The complete tree is published on `main` at commit `a0a5eb002744016fc3dc0585e648d8c78ceacd05`. GitHub Actions run [#9](https://github.com/tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine/actions/runs/51296402471) passed on Ubuntu/Python 3.12: **520 passed, 102 subtests passed, zero failures** in 11.67 seconds. The hosted full-history Gitleaks scan, compile, scoped Ruff checks, recursive checkout and local patch application also passed. Both published commits identify `tokumochikatozudo-cmd` as author and committer. First-party history and source-archive scans report zero Gitleaks findings. A separate scan of checked-out third-party submodules reported 26 reviewed heuristic matches confined to upstream PentestGPT/ARTEX example and test files; no MYTHIC credential was identified, and no upstream files or scanner rules were altered. See [Third-Party Notices](THIRD_PARTY_NOTICES.md) for scope and limitations.
+The latest local defensive regression on 26 December 2026 recorded **678 passed, 5 skipped and 102 subtests passed** in **215.09 seconds**. The synchronized clean dedicated-publication clone independently recorded the same outcomes in **210.04 seconds** after recursive submodule checkout and application of the pinned MYTHIC OpenMythos patch. The focused intake, AST-scanner, Python-review, goal-guidance, goal-execution, resolver, completion-assessment and supervisor integration set recorded **143 passed, 3 skipped** in 32.31 seconds. The new source-encoding fixtures cover PEP 263 Latin-1, UTF-8 BOM, strict failure for malformed declared UTF-8, intake dependency inspection and an approval-gated guided Python review with independent report reproduction. The prior full-suite snapshots (673/5/102 for the Python-review increment, 654/4/102 for the original Stage 7G increment, and earlier 7F/7D/7C/7B/7A runs) remain in the table as historical results, not as the latest total. Ruff was not run in the active local environment; the hosted CI workflow installs its pinned Ruff version and runs the configured first-party lint set. Full guided execution under WSL or native Linux was not part of this follow-on. The 23 December hosted GitHub Actions and Gitleaks results are historical publication checks for that earlier commit and do not constitute hosted CI evidence for the current source-encoding changes. The third-party heuristic scan described in [Third-Party Notices](THIRD_PARTY_NOTICES.md) remains scoped to the previously reviewed upstream examples and tests.
 
 The targeted first-party Ruff checks cover the modules changed or relied upon in the recent integration work. This should not be read as a claim that every legacy Python file or every upstream submodule file is globally Ruff-clean. The broader Ruff invocation against the three modified OpenMythos upstream files reports existing style findings; the upstream code was not mass-reformatted as part of the local patch.
 
@@ -888,9 +1043,9 @@ Synthetic fixtures are useful for repeatability, but they do not establish gener
 
 1. **Research-prototype maturity.** MYTHIC is not an AGI and does not claim universal autonomous security competence.
 2. **Narrow intent router.** OpenMythos is a small synthetic-data classifier. Its output is advisory and not an authorization decision.
-3. **Planner-only and contract-only classes.** Local artifact review has no autonomous executor; CTF artifact analysis and bug-bounty scope review have no executable adapter.
+3. **Planner-only and contract-only classes.** Local CTF archive intake now has a bounded static-artifact triage adapter for supported file signatures and metadata; it is not a general binary exploit engine or universal challenge solver. Bug-bounty scope review and other contract-only classes still lack a separately validated execution adapter.
 4. **Bounded ARTEX task profile.** The current MYTHIC service-inventory path is a single-private-host, non-destructive profile, not a general campaign runner.
-5. **Challenge validation.** Dynamic Paths and Crypto Blessed have unit/regression coverage but no fresh live-target validation in the current registry. Their task contracts bind one exact spawned instance and one session.
+5. **Challenge validation.** Dynamic Paths, Crypto Blessed and TunnelMadness have unit/regression coverage but no fresh live-target validation in the current registry. Their task contracts bind a specific challenge workflow and do not authorize arbitrary scanning or target substitution.
 6. **Firmware boundary.** Router Web analysis is local and read-only; it does not boot firmware or interact with a live router.
 7. **Local-model performance.** The dedicated NariQ endpoint was offline during the latest snapshot. The available Ollama fallback works, but a short successful response does not establish high-quality reasoning or acceptable performance for every assignment.
 8. **ARTEX authorization.** ARTEX health/readiness was observed healthy/ready, but the separate service identity and server-side gates determine whether a particular write operation is permitted. No production ARTEX/PostgreSQL migration or rebuild was part of the README/publication work.
@@ -898,6 +1053,10 @@ Synthetic fixtures are useful for repeatability, but they do not establish gener
 10. **Static-analysis coverage.** The in-house source-reconnaissance checks are deliberately narrower than a comprehensive SAST suite. External findings require contextual verification.
 11. **Evidence authenticity.** Hashes and local event chains provide integrity relationships, not digital signatures, hardware attestation or proof that the original observation is true.
 12. **Third-party dependencies.** External model servers, submodule APIs, Python packages and ARTEX service versions can change; the tested state is tied to the recorded commits and environment.
+13. **Universal task orchestration is incomplete.** Stages 7A/7B record goals and resolve them against deterministic registrations. Stages 7C/7D execute and safely recover three local read-only analysis profiles: CTF artifact review, Router Web firmware analysis and Python project static review. Broader specialist solvers, separately validated authorized lab workflows, remote workflow orchestration and universal completion verification remain future work.
+14. **Local artifact references only.** Stage 7A resolves explicit local paths and exact filenames in a small set of known folders. Direct ChatGPT attachment-object and cloud-connector file-ID translation is not yet integrated. No recursive whole-disk discovery is performed.
+15. **Sandbox and permission unification.** Approval, scope and execution-effect gates exist, but MYTHIC does not yet demonstrate one centrally enforced sandbox and permission-escalation system across every adapter and execution surface. Adapter-specific controls remain relevant; a registry binding does not establish containment.
+16. **Cross-platform guided execution evidence.** The current full regression and guided profile fixtures were run on Windows/Python 3.12. The WSL startup/help/clean-exit smoke test is not equivalent to a full guided task run under WSL, and native Linux parity is not claimed.
 
 # 21. Future development roadmap
 
@@ -907,23 +1066,27 @@ The following items are research directions, not statements that the capabilitie
 
 Implement and test new task classes only when each has a complete input contract, scope model, adapter, resource limits, evidence outputs, verifier and negative/fault tests. Priority candidates include stronger local artifact review and non-executing CTF artifact analysis. Active testing workflows require a separately defined authorization and validation model.
 
-## 21.2 ARTEX lifecycle validation
+## 21.2 Universal goal orchestration roadmap
+
+The Stage 7 sequence is intentionally incremental and its fixed titles/subtitles are recorded in [STAGE_7_ROADMAP.md](STAGE_7_ROADMAP.md). Stages 7A and 7B establish the natural-language goal interface, input provenance and deterministic resolution against registered contracts/adapters. Stage 7C provides approval-gated execution for three local read-only profiles. Stage 7D adds cancellation and evidence-backed recovery for those profiles. Stage 7E contains two bounded static-analysis capabilities: offline CTF text-encoding hypotheses and Python project AST review from preserved source blobs. Stage 7F applies the evidence-bound completion assessment to all three local goal profiles. Stage 7G provides a guided novice-facing path, simple approval and persisted step progress for those same profiles. It does not yet provide direct cloud-attachment ingestion, broad cross-platform full-execution evidence, universal objective verifiers or recovery UX for every adapter. Live/remote workflow support remains separately gated by adapter-specific authorization and validation evidence. None of the remaining future capabilities should be presented as implemented until their end-to-end tests pass.
+
+## 21.3 ARTEX lifecycle validation
 
 Validate the bounded service-inventory profile with an explicitly authorized ARTEX service identity and a controlled lab environment. Exercise successful submission, observation, terminal-state handling, independent verification and crash reconciliation. Keep production rebuilds, migrations and deployment operations as separate, reviewed changes.
 
-## 21.3 Model quality and runtime
+## 21.4 Model quality and runtime
 
 Benchmark NariQ and the already-installed Ollama fallback on representative, non-sensitive reasoning tasks. Measure latency, output quality, truncation, uncertainty and provider-failure behavior. Evaluate the OpenMythos router on a larger, carefully separated dataset with class-level metrics and explicit out-of-scope tests.
 
-## 21.4 Evidence and verifier quality
+## 21.5 Evidence and verifier quality
 
 Expand task-specific verifier fixtures, including deliberately mismatched workflow IDs, endpoints, source digests, missing artifacts and incomplete event streams. Test recovery across process termination and concurrent workers.
 
-## 21.5 Empirical learning and adaptation
+## 21.6 Empirical learning and adaptation
 
 Collect a sufficiently sized matched evidence cohort before making claims that a learned lesson or adaptive profile improves outcomes. Maintain baseline comparisons, hold-out cases, reviewer decisions and rollback evidence. Keep scope and authority outside the adaptive parameter set.
 
-## 21.6 Publication and reproducibility
+## 21.7 Publication and reproducibility
 
 Create a clean recursive clone of the dedicated repository, apply the OpenMythos local patch through CI, install dependencies from the documented manifests and reproduce the full local test run. Add release automation only after the repository contents and third-party component terms have been reviewed.
 
@@ -962,7 +1125,7 @@ OpenMythos includes an MIT license in its pinned source tree. ARTEX includes an 
 
 The dedicated public repository has been created under the owner account: [tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine](https://github.com/tokumochikatozudo-cmd/MYTHIC-Adversarial-Offensive-Intelligence-Engine). Its default branch is `main`. The earlier public `Mythic` repository remains intact and is not used as a publication destination.
 
-The complete source snapshot is published on the `main` branch. The initial publication commit and cross-platform CI follow-up commit both identify `tokumochikatozudo-cmd` as Git author and committer. No separate contributor account or bot identity was introduced. The publication history starts cleanly and does not import unrelated commits from the historical repository.
+The current source and manual update is committed under the project owner's GitHub identity, `tokumochikatozudo-cmd`, as both Git author and committer. No AI assistant or tool provider is listed as project creator, co-author or owner. Existing publication history is preserved rather than rewritten, and the dedicated repository does not import unrelated commits from the historical repository.
 
 The repository includes full-history Gitleaks scanning using a checksum-pinned official CLI release, immutable-pinned GitHub Actions with read-only workflow permissions, and weekly Dependabot monitoring. **Repository protection is not yet configured:** the GitHub API reported no repository rulesets, and the connected integration could not inspect classic branch protection or change repository security settings. Before enabling external contributions, the owner should protect `main` by requiring pull requests and the `MYTHIC regression tests` and `Full-history secret scan` checks, blocking force-pushes and branch deletion, and enabling private vulnerability reporting and Dependabot alerts. The solo-maintainer policy should not require an approval count the owner cannot satisfy alone. No first-party `LICENSE` is present; a licensing decision is still required before granting external reuse rights. The original repository remains intact as the historical project record.
 
@@ -982,19 +1145,3 @@ The current repository also contains stage implementation reports, the migration
 **End of project report.**
 
 This README is maintained as the single, consolidated MYTHIC project report and operator manual. Future architecture or capability changes should update the relevant sections here so that a reviewer can understand the project from this document without reconstructing its story from disconnected README fragments.
-
-
----
-
-## Repository navigation and publication truth
-
-For a connected explanation of the repository tree, component responsibilities, architecture flow, branch model, clean-clone procedure, submodule setup and reproducible checks, see the **[Repository Map and Reproduction Guide](docs/REPOSITORY_MAP.md)**.
-
-Before treating any milestone as part of the public release, check the **[Publication and Implementation Status Ledger](docs/PUBLICATION_STATUS_2026-12-23.md)**. The public `main` snapshot inspected on 23 December 2026 contains milestone reports through Stage 6F. Later work described in project development conversations is not claimed as published until the canonical local source, tests and documentation are reconciled and a matching commit is visible in this repository.
-
-This project distinguishes advisory model output, deterministic policy, approved execution, preserved evidence and independent verification. A task declaration is not necessarily an executable capability; see the task-status table and architecture guide before attempting to use an adapter.
-
-
-## Chronological development record
-
-The full dated milestone sequence, including a strict distinction between milestones included in public source and later work still awaiting source/test reconciliation, is maintained in the [MYTHIC Development Changelog](docs/CHANGELOG.md). The [Publication and Implementation Status](docs/PUBLICATION_STATUS_2026-12-23.md) records the current public commit, merged PR and CI evidence.

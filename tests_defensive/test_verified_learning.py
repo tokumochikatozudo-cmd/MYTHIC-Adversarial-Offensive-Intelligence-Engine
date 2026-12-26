@@ -138,6 +138,8 @@ def _dataset(tmp_path: Path, *, improved: bool = True) -> Path:
 def _convert_to_legacy_v1_candidate(path: Path) -> None:
     """Convert a current candidate into the exact pre-Stage-4H record contract."""
     record = json.loads(path.read_text(encoding="utf-8"))
+    record.pop("outcome_evidence_status", None)
+    record.pop("evaluation_semantics", None)
     record.pop("evidence_provenance")
     observations = []
     for item in record["observations"]:
@@ -185,6 +187,8 @@ def _convert_to_legacy_v1_candidate(path: Path) -> None:
 
 def _convert_to_stage4h_v2_candidate(path: Path) -> None:
     record = json.loads(path.read_text(encoding="utf-8"))
+    record.pop("outcome_evidence_status", None)
+    record.pop("evaluation_semantics", None)
     record.pop("evidence_provenance")
     record["observations"] = [
         {
@@ -325,6 +329,14 @@ def test_not_supported_candidate_cannot_be_accepted(tmp_path: Path) -> None:
         (
             lambda item: item.update(unrecognized_field="unexpected"),
             "fields do not match",
+        ),
+        (
+            lambda item: item.update(outcome_evidence_status="verified_true"),
+            "must distinguish reproducible arithmetic",
+        ),
+        (
+            lambda item: item.update(evaluation_semantics="causal_proof"),
+            "must distinguish reproducible arithmetic",
         ),
     ],
 )
@@ -490,7 +502,11 @@ def test_v2_candidate_pins_original_and_extracted_artifact_bytes(
         dataset_path, "Evidence-backed analysis only.", store_root=store
     )
 
-    assert candidate["schema_version"] == 3
+    assert candidate["schema_version"] == 4
+    assert candidate["outcome_evidence_status"] == "not_independently_verified"
+    assert candidate["evaluation_semantics"] == (
+        "descriptive_reproduction_of_operator_supplied_labels"
+    )
     assert candidate["evidence_provenance"]["quality_gate"]["status"] == "passed"
     assert len(candidate["evidence_provenance"]["artifacts"]) == 10
     for artifact in candidate["evidence_provenance"]["artifacts"]:

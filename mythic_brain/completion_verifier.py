@@ -23,6 +23,7 @@ from typing import Any
 from .task_registry import TaskContractError, validate_task_envelope
 
 VERIFIER_SCHEMA_VERSION = 1
+SERVICE_INVENTORY_VERIFIER_ID = "mythic.service_inventory_completion.v1"
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_OUTPUT_BYTES = 5 * 1024 * 1024
 MAX_OUTPUTS = 16
@@ -713,6 +714,9 @@ def _verify_service_inventory_completion(
     report.update(
         {
             "verification_level": "deterministic_contract_scope_and_provenance",
+            "verifier_id": SERVICE_INVENTORY_VERIFIER_ID,
+            "plan_id": plan["plan_id"],
+            "plan_approval_digest": plan["approval_digest"],
             "task_class_id": task_class["id"],
             "task_class_version": task_class["version"],
             "goal_sha256": hashlib.sha256(

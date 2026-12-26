@@ -155,6 +155,28 @@ def test_source_without_dependency_manifest_is_flagged(tmp_path: Path) -> None:
     assert record["status"] == "incomplete"
 
 
+def test_absolute_local_path_in_instructions_is_not_misread_as_missing_reference(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "challenge.py"
+    source.write_text(
+        "# reverse engineering sample\ndef calculate(value):\n    return value + 1\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "requirements.txt"
+    manifest.write_text("", encoding="utf-8")
+
+    record = create_intake(
+        [source, manifest],
+        instructions=f'Review the source file "{source}" and its requirements.',
+        store_root=tmp_path / "store",
+    )
+
+    assert record["status"] == "ready_for_planning_review"
+    assert "referenced_input_missing" not in record["issues"]
+    assert record["inventory"]["missing_referenced_files"] == []
+
+
 def test_intake_does_not_execute_supplied_code_and_preserves_original(
     tmp_path: Path,
 ) -> None:
@@ -284,6 +306,26 @@ def test_dependency_assessment_flags_undeclared_python_imports(tmp_path: Path) -
         "requests"
     ]
     assert "python_import_dependencies_not_declared" in record["issues"]
+
+
+def test_dependency_assessment_honors_python_source_encoding_cookie(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "main.py"
+    source.write_bytes(
+        b"# -*- coding: latin-1 -*-\n"
+        b"caf\xe9 = 'cr\xe8me'\n"
+        b"import requests\n"
+    )
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("requests>=2.32\n", encoding="utf-8")
+
+    record = create_intake([source, requirements], store_root=tmp_path / "store")
+
+    assert record["dependency_assessment"]["python_imports"] == ["requests"]
+    assert record["dependency_assessment"]["static_parse_errors"] == []
+    assert "python_source_static_parse_incomplete" not in record["issues"]
+    assert "python_import_dependencies_not_declared" not in record["issues"]
 
 
 def test_variant_requirements_manifest_declares_python_dependencies(

@@ -13,6 +13,9 @@ def test_static_adapter_catalog_covers_all_executable_task_classes():
         "ctf_dynamic_paths_execution",
         "ctf_crypto_blessed_execution",
         "ctf_router_web_firmware_analysis",
+        "ctf_tunnelmadness_execution",
+        "ctf_static_artifact_review",
+        "python_project_static_review",
     }
     assert catalog["dispatch_policy"] == "static_allowlist_only"
     assert catalog["model_output_can_select_or_authorize_adapters"] is False
@@ -26,6 +29,9 @@ def test_static_adapter_catalog_covers_all_executable_task_classes():
         "dynamic_paths_adapter",
         "crypto_blessed_adapter",
         "router_web_firmware_adapter",
+        "tunnelmadness_adapter",
+        "ctf_static_artifact_adapter",
+        "python_source_review_adapter",
         "artex_adapter",
         "evidence_ledger",
         "execution_telemetry",
@@ -50,6 +56,35 @@ def test_static_adapter_catalog_covers_all_executable_task_classes():
     )
     assert by_id["ctf_router_web_firmware_analysis"]["scope_kind"] == (
         "verified_local_intake"
+    )
+    assert by_id["ctf_tunnelmadness_execution"]["execution_kind"] == (
+        "ctf_tunnelmadness_workflow"
+    )
+    assert by_id["ctf_tunnelmadness_execution"]["scope_kind"] == (
+        "operator_spawned_ctf_instance"
+    )
+    assert by_id["ctf_static_artifact_review"]["execution_kind"] == (
+        "ctf_static_artifact_workflow"
+    )
+    assert by_id["ctf_static_artifact_review"]["scope_kind"] == (
+        "ctf_local_artifacts"
+    )
+    assert by_id["python_project_static_review"]["execution_kind"] == (
+        "python_project_review_workflow"
+    )
+    assert by_id["python_project_static_review"]["scope_kind"] == (
+        "python_local_sources"
+    )
+    python_caps = by_id["python_project_static_review"]["capability_contracts"]
+    assert len(python_caps) == 3
+    assert all(
+        item["network_access"] is False and item["target_mutation"] is False
+        for item in python_caps
+    )
+    static_caps = by_id["ctf_static_artifact_review"]["capability_contracts"]
+    assert all(
+        item["network_access"] is False and item["target_mutation"] is False
+        for item in static_caps
     )
     handoff_contract = catalog["component_handoff_contract"]
     assert set(handoff_contract["registered_components"]) == {

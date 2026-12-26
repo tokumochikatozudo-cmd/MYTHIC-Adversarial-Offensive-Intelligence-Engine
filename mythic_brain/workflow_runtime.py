@@ -834,6 +834,41 @@ def run_execution_workflow(
             confirm_authorized_instance=True,
             supervisor=store,
         )
+    if binding.execution_kind == "ctf_tunnelmadness_workflow":
+        if (
+            confirm_authorized_instance is not True
+            or confirm_authorized_lab
+            or confirm_nariq_unavailable
+            or plan_approval_code is not None
+        ):
+            raise WorkflowRuntimeError(
+                "TunnelMadness requires explicit confirmation of its exact spawned instance"
+            )
+        from .ctf_tunnelmadness_workflow import run_tunnelmadness_workflow
+
+        return run_tunnelmadness_workflow(
+            workflow_id,
+            workflow_approval_code=workflow_approval_code,
+            confirm_authorized_instance=True,
+            supervisor=store,
+        )
+    if binding.execution_kind == "ctf_static_artifact_workflow":
+        if (
+            confirm_authorized_instance
+            or confirm_authorized_lab
+            or confirm_nariq_unavailable
+            or plan_approval_code is not None
+        ):
+            raise WorkflowRuntimeError(
+                "offline CTF artifact review is local-only and rejects remote/lab/ARTEX approval flags"
+            )
+        from .ctf_static_artifact_workflow import run_ctf_static_artifact_workflow
+
+        return run_ctf_static_artifact_workflow(
+            workflow_id,
+            workflow_approval_code=workflow_approval_code,
+            supervisor=store,
+        )
     if binding.execution_kind == "ctf_firmware_analysis_workflow":
         if (
             confirm_authorized_instance
@@ -850,6 +885,23 @@ def run_execution_workflow(
             workflow_id,
             workflow_approval_code=workflow_approval_code,
             confirm_authorized_instance=False,
+            supervisor=store,
+        )
+    if binding.execution_kind == "python_project_review_workflow":
+        if (
+            confirm_authorized_instance
+            or confirm_authorized_lab
+            or confirm_nariq_unavailable
+            or plan_approval_code is not None
+        ):
+            raise WorkflowRuntimeError(
+                "Python project static review is offline and rejects remote/lab/ARTEX confirmation flags"
+            )
+        from .python_project_review_workflow import run_python_project_review_workflow
+
+        return run_python_project_review_workflow(
+            workflow_id,
+            workflow_approval_code=workflow_approval_code,
             supervisor=store,
         )
     raise WorkflowRuntimeError(

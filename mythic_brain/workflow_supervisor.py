@@ -75,6 +75,9 @@ COMPONENT_IDS = frozenset(
         "dynamic_paths_adapter",
         "crypto_blessed_adapter",
         "router_web_firmware_adapter",
+        "tunnelmadness_adapter",
+        "ctf_static_artifact_adapter",
+        "python_source_review_adapter",
         "evidence_ledger",
         "execution_telemetry",
         "completion_verifier",
@@ -87,6 +90,7 @@ HANDOFF_ARTIFACT_KINDS = frozenset(
         "intake_manifest",
         "preflight_manifest",
         "execution_report",
+        "static_analysis_report",
         "verified_completion_report",
         "telemetry_summary",
         "artex_evidence_bundle",
@@ -112,6 +116,12 @@ HANDOFF_ROUTES = MappingProxyType(
         ("crypto_blessed_adapter", "completion_verifier"): "adapter_report_unverified",
         ("intake", "router_web_firmware_adapter"): "source_provenance_preserved",
         ("router_web_firmware_adapter", "completion_verifier"): "adapter_report_unverified",
+        ("intake", "tunnelmadness_adapter"): "source_provenance_preserved",
+        ("tunnelmadness_adapter", "completion_verifier"): "adapter_report_unverified",
+        ("intake", "ctf_static_artifact_adapter"): "source_provenance_preserved",
+        ("ctf_static_artifact_adapter", "completion_verifier"): "adapter_report_unverified",
+        ("intake", "python_source_review_adapter"): "source_provenance_preserved",
+        ("python_source_review_adapter", "completion_verifier"): "adapter_report_unverified",
         ("completion_verifier", "evidence_ledger"): "independently_verified",
         ("mythic_orchestrator", "artex_adapter"): "source_provenance_preserved",
         ("artex_adapter", "evidence_ledger"): "source_provenance_preserved",
@@ -132,6 +142,16 @@ CAPABILITY_EFFECTS = {
     "ctf_router_web_firmware_preflight": frozenset({"read_only"}),
     "ctf_router_web_firmware_analysis": frozenset({"read_only"}),
     "ctf_router_web_firmware_verification": frozenset({"read_only"}),
+    "ctf_tunnelmadness_preflight": frozenset({"read_only"}),
+    "ctf_tunnelmadness_analysis": frozenset({"read_only"}),
+    "ctf_tunnelmadness_session": frozenset({"remote_mutation"}),
+    "ctf_tunnelmadness_verification": frozenset({"read_only"}),
+    "ctf_static_artifact_preflight": frozenset({"read_only"}),
+    "ctf_static_artifact_analysis": frozenset({"read_only"}),
+    "ctf_static_artifact_verification": frozenset({"read_only"}),
+    "python_project_static_review_preflight": frozenset({"read_only"}),
+    "python_project_static_review_analysis": frozenset({"read_only"}),
+    "python_project_static_review_verification": frozenset({"read_only"}),
 }
 
 
@@ -457,8 +477,13 @@ class WorkflowSupervisor:
                 "ctf_dynamic_paths_execution",
                 "ctf_crypto_blessed_execution",
                 "ctf_router_web_firmware_analysis",
+                "ctf_tunnelmadness_execution",
+                "ctf_static_artifact_review",
             }
             and execution.get("mode") == "existing_ctf_adapter"
+        ) or (
+            task_class == "python_project_static_review"
+            and execution.get("mode") == "existing_local_read_only_adapter"
         )
         if (
             not supported_executor
@@ -526,6 +551,89 @@ class WorkflowSupervisor:
             if actual != expected:
                 raise WorkflowError(
                     f"{task_class} requires its exact preflight -> single-session execute -> independent verify DAG"
+                )
+        elif task_class == "ctf_static_artifact_review":
+            expected = {
+                "preflight": (
+                    "ctf_static_artifact_preflight",
+                    [],
+                    "read_only",
+                    True,
+                    2,
+                ),
+                "analyze": (
+                    "ctf_static_artifact_analysis",
+                    ["preflight"],
+                    "read_only",
+                    True,
+                    2,
+                ),
+                "verify": (
+                    "ctf_static_artifact_verification",
+                    ["analyze"],
+                    "read_only",
+                    True,
+                    2,
+                ),
+            }
+            actual = {
+                item["step_id"]: (
+                    item["capability"],
+                    item["depends_on"],
+                    item["effect"],
+                    item["idempotent"],
+                    item["max_attempts"],
+                )
+                for item in normalized_steps
+            }
+            if actual != expected:
+                raise WorkflowError(
+                    "Offline CTF review requires the exact preflight -> static analyze -> independent verify DAG"
+                )
+        elif task_class == "ctf_tunnelmadness_execution":
+            expected = {
+                "preflight": (
+                    "ctf_tunnelmadness_preflight",
+                    [],
+                    "read_only",
+                    True,
+                    2,
+                ),
+                "analyze": (
+                    "ctf_tunnelmadness_analysis",
+                    ["preflight"],
+                    "read_only",
+                    True,
+                    2,
+                ),
+                "execute": (
+                    "ctf_tunnelmadness_session",
+                    ["analyze"],
+                    "remote_mutation",
+                    False,
+                    1,
+                ),
+                "verify": (
+                    "ctf_tunnelmadness_verification",
+                    ["execute"],
+                    "read_only",
+                    True,
+                    2,
+                ),
+            }
+            actual = {
+                item["step_id"]: (
+                    item["capability"],
+                    item["depends_on"],
+                    item["effect"],
+                    item["idempotent"],
+                    item["max_attempts"],
+                )
+                for item in normalized_steps
+            }
+            if actual != expected:
+                raise WorkflowError(
+                    "TunnelMadness requires its exact preflight -> static analyze -> single-session execute -> independent verify DAG"
                 )
         elif task_class == "ctf_router_web_firmware_analysis":
             expected = {
@@ -931,7 +1039,7 @@ class WorkflowSupervisor:
                         "component handoff requires a successfully completed workflow step"
                     )
                 rows = connection.execute(
-                    "SELECT payload_json FROM workflow_events WHERE workflow_id=? AND step_id=? AND event_type='step_succeeded' ORDER BY event_id DESC LIMIT 1",
+                    "SELECT event_type,payload_json FROM workflow_events WHERE workflow_id=? AND step_id=? AND event_type IN ('step_succeeded','step_reconciled') ORDER BY event_id DESC LIMIT 1",
                     (workflow_id, step_id),
                 ).fetchall()
                 if len(rows) != 1:
@@ -939,6 +1047,10 @@ class WorkflowSupervisor:
                         "component handoff has no successful step receipt"
                     )
                 step_payload = json.loads(rows[0]["payload_json"])
+                if rows[0]["event_type"] == "step_reconciled" and step_payload.get("outcome") != "succeeded":
+                    raise WorkflowError(
+                        "component handoff reconciliation event does not record a successful outcome"
+                    )
                 receipt = step_payload.get("receipt")
                 if not isinstance(receipt, dict):
                     raise WorkflowError("component handoff step receipt is malformed")
@@ -951,17 +1063,27 @@ class WorkflowSupervisor:
                     "dynamic_paths_adapter",
                     "crypto_blessed_adapter",
                     "router_web_firmware_adapter",
+                    "tunnelmadness_adapter",
+                    "ctf_static_artifact_adapter",
+                    "python_source_review_adapter",
                 }:
                     expected_adapter = {
                         "dynamic_paths_adapter": "ctf_dynamic_paths_session",
                         "crypto_blessed_adapter": "ctf_crypto_blessed_session",
                         "router_web_firmware_adapter": "ctf_router_web_firmware_analysis",
+                        "tunnelmadness_adapter": "ctf_tunnelmadness_session",
+                        "ctf_static_artifact_adapter": "ctf_static_artifact_analysis",
+                        "python_source_review_adapter": "python_project_static_review_analysis",
                     }[source_component]
                     valid_source = (
                         step_id
                         == (
                             "analyze"
-                            if source_component == "router_web_firmware_adapter"
+                            if source_component in {
+                                "router_web_firmware_adapter",
+                                "ctf_static_artifact_adapter",
+                                "python_source_review_adapter",
+                            }
                             else "execute"
                         )
                         and receipt.get("adapter_id") == expected_adapter
@@ -976,6 +1098,9 @@ class WorkflowSupervisor:
                             "ctf_dynamic_paths_verification",
                             "ctf_crypto_blessed_verification",
                             "ctf_router_web_firmware_verification",
+                            "ctf_tunnelmadness_verification",
+                            "ctf_static_artifact_verification",
+                            "python_project_static_review_verification",
                         }
                         and receipt.get("source_artifact_sha256") == artifact_sha256
                     )
@@ -996,6 +1121,21 @@ class WorkflowSupervisor:
                 if not valid_source:
                     raise WorkflowError(
                         "component handoff digest or source identity does not match its completed step receipt"
+                    )
+            elif source_component == "completion_verifier":
+                rows = connection.execute(
+                    "SELECT payload_json FROM workflow_events WHERE workflow_id=? AND event_type='completion_verification_recorded' ORDER BY event_id",
+                    (workflow_id,),
+                ).fetchall()
+                valid_source = (
+                    step_id is None
+                    and artifact_kind == "verified_completion_report"
+                    and len(rows) == 1
+                    and json.loads(rows[0]["payload_json"]).get("report_sha256") == artifact_sha256
+                )
+                if not valid_source:
+                    raise WorkflowError(
+                        "verified completion handoff is not backed by the exact workflow verifier attestation"
                     )
             elif source_component in {"openmythos", "nariq"}:
                 binding = self._dispatch_binding(connection, workflow_id)
@@ -1291,6 +1431,10 @@ class WorkflowSupervisor:
                         "ctf_crypto_blessed_session",
                         "ctf-[0-9a-f]{32}",
                     ),
+                    "ctf_tunnelmadness_execution": (
+                        "ctf_tunnelmadness_session",
+                        "tm-[0-9a-f]{32}",
+                    ),
                 }.get(workflow["task_class"])
                 expected_endpoint = contract.get("scope", {}).get("endpoint")
                 try:
@@ -1369,6 +1513,7 @@ class WorkflowSupervisor:
         profile = {
             "ctf_dynamic_paths_execution": ("dp-[0-9a-f]{32}",),
             "ctf_crypto_blessed_execution": ("ctf-[0-9a-f]{32}",),
+            "ctf_tunnelmadness_execution": ("tm-[0-9a-f]{32}",),
         }.get(workflow["task_class"])
         contract = self.task_contract(workflow_id)
         expected_endpoint = contract.get("scope", {}).get("endpoint")
@@ -1498,6 +1643,56 @@ class WorkflowSupervisor:
             )
         return self.get_workflow(workflow_id)
 
+    def release_unstarted_ctf_step(
+        self, workflow_id: str, step_id: str, lease_token: str, *, reason: str
+    ) -> dict[str, Any]:
+        """Release a CTF claim only when its write-ahead network marker is absent."""
+        if step_id != "execute" or not isinstance(reason, str) or not reason.strip() or len(reason) > 160:
+            raise WorkflowError("CTF pre-network release parameters are invalid")
+        safe_reason = redact_text(reason.strip())[:160]
+        expired = False
+        with self._transaction() as connection:
+            workflow = self._workflow_row(connection, workflow_id)
+            step = self._step_row(connection, workflow_id, step_id)
+            self._check_lease(step, lease_token)
+            expired = self._check_deadline(connection, workflow)
+            contract = json.loads(workflow["contract_json"])
+            marker = connection.execute(
+                "SELECT 1 FROM workflow_events WHERE workflow_id=? AND event_type='ctf_run_bound' LIMIT 1",
+                (workflow_id,),
+            ).fetchone()
+            if (
+                expired
+                or workflow["task_class"] != "ctf_tunnelmadness_execution"
+                or step["state"] != "running"
+                or step["effect"] != "remote_mutation"
+                or step["capability"] != "ctf_tunnelmadness_session"
+                or step["attempt_count"] != 1
+                or marker is not None
+                or contract.get("scope", {}).get("connections") != 1
+                or self._has_cancellation_request(connection, workflow_id)
+                or not self._has_current_approval(connection, workflow)
+            ):
+                raise WorkflowError("CTF claim cannot be released; pre-network safety checks failed")
+            connection.execute(
+                "UPDATE workflow_steps SET state='pending',attempt_count=0,lease_token=NULL,idempotency_key=NULL,heartbeat_at=NULL,not_before_at=NULL,error_code=NULL WHERE workflow_id=? AND step_id=?",
+                (workflow_id, step_id),
+            )
+            self._set_workflow_state(connection, workflow_id, "ready")
+            self._event(
+                connection, workflow_id, "step_released_before_remote_effect",
+                {
+                    "previous_attempt": step["attempt_count"],
+                    "no_remote_mutation_confirmed": True,
+                    "previous_process_stopped": True,
+                    "write_ahead_marker_absent": True,
+                    "reason": safe_reason,
+                }, step_id,
+            )
+        if expired:
+            raise WorkflowError("workflow deadline expired before CTF session start")
+        return self.get_workflow(workflow_id)
+
     def heartbeat(self, workflow_id: str, step_id: str, lease_token: str) -> None:
         expired = False
         with self._transaction() as connection:
@@ -1552,6 +1747,7 @@ class WorkflowSupervisor:
                 in {
                     "ctf_dynamic_paths_session",
                     "ctf_crypto_blessed_session",
+                    "ctf_tunnelmadness_session",
                 }
                 else self._validate_dispatch_receipt(receipt)
                 if step["effect"] == "remote_mutation"
@@ -1568,6 +1764,12 @@ class WorkflowSupervisor:
                     "ctf_router_web_firmware_preflight",
                     "ctf_router_web_firmware_analysis",
                     "ctf_router_web_firmware_verification",
+                    "ctf_tunnelmadness_preflight",
+                    "ctf_tunnelmadness_analysis",
+                    "ctf_tunnelmadness_verification",
+                    "ctf_static_artifact_preflight",
+                    "ctf_static_artifact_analysis",
+                    "ctf_static_artifact_verification",
                 }
                 and (
                     normalized_receipt is None
@@ -1610,6 +1812,7 @@ class WorkflowSupervisor:
                     elif step["capability"] in {
                         "ctf_dynamic_paths_session",
                         "ctf_crypto_blessed_session",
+                        "ctf_tunnelmadness_session",
                     }:
                         contract = json.loads(workflow["contract_json"])
                         scope = contract.get("scope", {})
@@ -1627,6 +1830,7 @@ class WorkflowSupervisor:
                             not in {
                                 "ctf_dynamic_paths_execution",
                                 "ctf_crypto_blessed_execution",
+                                "ctf_tunnelmadness_execution",
                             }
                             or step_id != "execute"
                             or normalized_receipt is None
@@ -1890,16 +2094,41 @@ class WorkflowSupervisor:
         if not isinstance(note, str) or not note.strip() or len(note) > 240:
             raise WorkflowError("reconciliation note must contain 1-240 characters")
         safe_note = redact_text(note.strip())[:240]
-        normalized_receipt = (
-            self._validate_ctf_execution_receipt(receipt, evidence_sha256)
-            if isinstance(receipt, dict)
-            and receipt.get("adapter_id")
-            in {
-                "ctf_dynamic_paths_session",
-                "ctf_crypto_blessed_session",
-            }
-            else self._validate_dispatch_receipt(receipt)
-        )
+        local_read_only_receipt_ids = {
+            "ctf_dynamic_paths_preflight",
+            "ctf_dynamic_paths_verification",
+            "ctf_crypto_blessed_preflight",
+            "ctf_crypto_blessed_verification",
+            "ctf_router_web_firmware_preflight",
+            "ctf_router_web_firmware_analysis",
+            "ctf_router_web_firmware_verification",
+            "ctf_tunnelmadness_preflight",
+            "ctf_tunnelmadness_analysis",
+            "ctf_tunnelmadness_verification",
+            "ctf_static_artifact_preflight",
+            "ctf_static_artifact_analysis",
+            "ctf_static_artifact_verification",
+            "python_project_static_review_preflight",
+            "python_project_static_review_analysis",
+            "python_project_static_review_verification",
+        }
+        if (
+            isinstance(receipt, dict)
+            and receipt.get("adapter_id") in local_read_only_receipt_ids
+        ):
+            normalized_receipt = self._validate_local_step_receipt(
+                receipt, evidence_sha256 or ""
+            )
+        elif isinstance(receipt, dict) and receipt.get("adapter_id") in {
+            "ctf_dynamic_paths_session",
+            "ctf_crypto_blessed_session",
+            "ctf_tunnelmadness_session",
+        }:
+            normalized_receipt = self._validate_ctf_execution_receipt(
+                receipt, evidence_sha256 or ""
+            )
+        else:
+            normalized_receipt = self._validate_dispatch_receipt(receipt)
         if outcome == "succeeded" and (
             not isinstance(evidence_sha256, str)
             or not re.fullmatch(r"[0-9a-f]{64}", evidence_sha256)
@@ -1916,6 +2145,15 @@ class WorkflowSupervisor:
             step = self._step_row(connection, workflow_id, step_id)
             if step["state"] != "interrupted_unknown":
                 raise WorkflowError("only interrupted-unknown steps can be reconciled")
+            if outcome == "succeeded" and step["effect"] == "read_only" and step["capability"] in local_read_only_receipt_ids:
+                if (
+                    normalized_receipt is None
+                    or normalized_receipt.get("adapter_id") != step["capability"]
+                    or normalized_receipt.get("output_sha256") != evidence_sha256
+                ):
+                    raise WorkflowError(
+                        "local read-only success reconciliation requires a matching step-specific adapter receipt"
+                    )
             if outcome == "succeeded" and step["effect"] == "remote_mutation":
                 if step["capability"] == "non_destructive_lab_inventory":
                     binding = self._dispatch_binding(connection, workflow_id)
@@ -1937,6 +2175,7 @@ class WorkflowSupervisor:
                 elif step["capability"] in {
                     "ctf_dynamic_paths_session",
                     "ctf_crypto_blessed_session",
+                    "ctf_tunnelmadness_session",
                 }:
                     contract = json.loads(workflow["contract_json"])
                     scope = contract.get("scope", {})
@@ -2151,6 +2390,7 @@ class WorkflowSupervisor:
                 raise
         self._verify_event_chain(workflow_id, events)
         expected_state = self._derive_workflow_state(workflow, steps, events)
+        current_approval_valid = self._has_current_approval_from_events(workflow, events)
         if workflow["state"] != expected_state:
             raise WorkflowError(
                 "persisted workflow state does not match its step states and audit history"
@@ -2170,6 +2410,7 @@ class WorkflowSupervisor:
             "contract_sha256": workflow["contract_sha256"],
             "scope_sha256": workflow["scope_sha256"],
             "approval_code": workflow["approval_code"],
+            "current_approval_valid": current_approval_valid,
             "dispatch_binding": dispatch_binding,
             "created_at": workflow["created_at"],
             "updated_at": workflow["updated_at"],
@@ -2253,15 +2494,151 @@ class WorkflowSupervisor:
         ]
 
     def step_receipt(self, workflow_id: str, step_id: str) -> dict[str, Any] | None:
-        """Return the latest hash-chain-verified success receipt for one step."""
+        """Return the latest hash-chain-verified success receipt for one step.
+
+        A step may become succeeded through normal execution (`step_succeeded`)
+        or through an explicit evidence-backed reconciliation (`step_reconciled`).
+        Both event types are part of the same append-only workflow history.
+        """
         workflow = self.get_workflow(workflow_id)
         if not any(item["step_id"] == step_id for item in workflow["steps"]):
             raise WorkflowError("step does not exist in this workflow")
         receipt = None
         for event in self.events(workflow_id):
-            if event["step_id"] == step_id and event["event_type"] == "step_succeeded":
+            if event["step_id"] != step_id:
+                continue
+            if event["event_type"] == "step_succeeded":
+                receipt = event["payload"].get("receipt")
+            elif (
+                event["event_type"] == "step_reconciled"
+                and event["payload"].get("outcome") == "succeeded"
+            ):
                 receipt = event["payload"].get("receipt")
         return dict(receipt) if isinstance(receipt, dict) else None
+
+    def record_completion_verification(
+        self, workflow_id: str, report: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Bind one verified ARTEX completion report to its immutable workflow.
+
+        This is an attestation that the registered MYTHIC verifier produced this
+        exact report for the workflow's approved plan and dispatch receipt. It
+        does not assert that ARTEX source claims are universally true.
+        """
+        if not isinstance(report, dict) or report.get("status") != "completed_verified":
+            raise WorkflowError("only completed_verified reports can be attested")
+        supplied_digest = report.get("report_sha256")
+        unsigned = {key: value for key, value in report.items() if key != "report_sha256"}
+        if (
+            not isinstance(supplied_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", supplied_digest)
+            or _sha(unsigned) != supplied_digest
+            or report.get("verifier_id") != "mythic.service_inventory_completion.v1"
+            or report.get("verification_level") != "deterministic_contract_scope_and_provenance"
+            or report.get("human_review_required") is not True
+            or report.get("source_claims_are_not_truth") is not True
+            or report.get("task_class_id") != "service_inventory"
+            or report.get("task_class_version") != 1
+            or not isinstance(report.get("plan_id"), str)
+            or not PLAN_ID_RE.fullmatch(report["plan_id"])
+            or not isinstance(report.get("plan_approval_digest"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", report["plan_approval_digest"])
+            or not isinstance(report.get("task_id"), str)
+            or not re.fullmatch(r"[1-9][0-9]{0,17}", report["task_id"])
+            or not isinstance(report.get("scope_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", report["scope_sha256"])
+            or not isinstance(report.get("goal_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", report["goal_sha256"])
+            or not isinstance(report.get("checks"), list)
+            or not report["checks"]
+            or any(not isinstance(item, dict) or item.get("passed") is not True for item in report["checks"])
+        ):
+            raise WorkflowError("completion report failed verifier-attestation validation")
+
+        self.get_workflow(workflow_id)  # Verify the pre-existing supervisor chain before attesting it.
+        payload = {
+            "schema_version": 1,
+            "report_sha256": supplied_digest,
+            "report_status": report["status"],
+            "verifier_id": report["verifier_id"],
+            "task_id": report["task_id"],
+            "task_class_id": report["task_class_id"],
+            "task_class_version": report["task_class_version"],
+            "plan_id": report["plan_id"],
+            "plan_approval_digest": report["plan_approval_digest"],
+            "scope_sha256": report["scope_sha256"],
+            "goal_sha256": report["goal_sha256"],
+        }
+        with self._transaction() as connection:
+            workflow = self._workflow_row(connection, workflow_id)
+            binding = self._dispatch_binding(connection, workflow_id)
+            step = self._step_row(connection, workflow_id, "dispatch")
+            receipt_rows = connection.execute(
+                "SELECT payload_json FROM workflow_events WHERE workflow_id=? AND step_id='dispatch' AND event_type='step_succeeded' ORDER BY event_id DESC LIMIT 1",
+                (workflow_id,),
+            ).fetchall()
+            if (
+                workflow["state"] != "completed"
+                or workflow["task_class"] != "service_inventory"
+                or step["capability"] != "non_destructive_lab_inventory"
+                or step["state"] != "succeeded"
+                or binding is None
+                or binding.get("step_id") != "dispatch"
+                or binding.get("plan_id") != report["plan_id"]
+                or binding.get("plan_approval_digest") != report["plan_approval_digest"]
+                or len(receipt_rows) != 1
+            ):
+                raise WorkflowError("completion report is not bound to a completed approved ARTEX workflow")
+
+            # The supervisor scope digest covers the complete task-contract scope
+            # (authorization and network-policy metadata included). The completion
+            # verifier's scope digest intentionally covers the narrower ARTEX asset
+            # scope: one exact IP object. Compare like with like, deriving the
+            # verifier scope from the target already pinned in the append-only
+            # dispatch-plan binding rather than comparing two different schemas.
+            contract = json.loads(workflow["contract_json"])
+            target = binding.get("target")
+            if (
+                not isinstance(target, str)
+                or contract.get("scope", {}).get("target") != target
+                or _sha([{"kind": "ip", "value": target}]) != report["scope_sha256"]
+            ):
+                raise WorkflowError("completion report scope differs from the exact bound ARTEX target")
+            step_payload = json.loads(receipt_rows[0]["payload_json"])
+            dispatch_receipt = step_payload.get("receipt")
+            if (
+                not isinstance(dispatch_receipt, dict)
+                or dispatch_receipt.get("plan_id") != binding["plan_id"]
+                or dispatch_receipt.get("plan_approval_digest") != binding["plan_approval_digest"]
+                or dispatch_receipt.get("task_id") != report["task_id"]
+                or dispatch_receipt.get("goal_sha256") != report["goal_sha256"]
+            ):
+                raise WorkflowError("completion report differs from the successful ARTEX dispatch receipt")
+
+            prior_rows = connection.execute(
+                "SELECT event_at,payload_json,event_hash FROM workflow_events WHERE workflow_id=? AND event_type='completion_verification_recorded' ORDER BY event_id",
+                (workflow_id,),
+            ).fetchall()
+            if prior_rows:
+                if len(prior_rows) != 1 or json.loads(prior_rows[0]["payload_json"]) != payload:
+                    raise WorkflowError("workflow already has a different completion-verification attestation")
+                return {
+                    "event_type": "completion_verification_recorded",
+                    "event_at": prior_rows[0]["event_at"],
+                    "payload": payload,
+                    "event_hash": prior_rows[0]["event_hash"],
+                }
+            self._event(connection, workflow_id, "completion_verification_recorded", payload)
+            row = connection.execute(
+                "SELECT event_at,event_hash FROM workflow_events WHERE workflow_id=? AND event_type='completion_verification_recorded' ORDER BY event_id DESC LIMIT 1",
+                (workflow_id,),
+            ).fetchone()
+        return {
+            "event_type": "completion_verification_recorded",
+            "event_at": row["event_at"],
+            "payload": payload,
+            "event_hash": row["event_hash"],
+        }
 
     def record_external_observation(
         self, workflow_id: str, observation: dict[str, Any]
@@ -2428,6 +2805,17 @@ class WorkflowSupervisor:
             "output_ref",
         }
         optional = {"source_artifact_sha256", "run_id"}
+        static_artifact_receipt_ids = {
+            "ctf_static_artifact_preflight",
+            "ctf_static_artifact_analysis",
+            "ctf_static_artifact_verification",
+        }
+        expected_adapter_version = (
+            2
+            if isinstance(receipt, dict)
+            and receipt.get("adapter_id") in static_artifact_receipt_ids
+            else 1
+        )
         if (
             not isinstance(receipt, dict)
             or not required.issubset(receipt)
@@ -2444,9 +2832,18 @@ class WorkflowSupervisor:
                 "ctf_router_web_firmware_preflight",
                 "ctf_router_web_firmware_analysis",
                 "ctf_router_web_firmware_verification",
+                "ctf_tunnelmadness_preflight",
+                "ctf_tunnelmadness_analysis",
+                "ctf_tunnelmadness_verification",
+                "ctf_static_artifact_preflight",
+                "ctf_static_artifact_analysis",
+                "ctf_static_artifact_verification",
+                "python_project_static_review_preflight",
+                "python_project_static_review_analysis",
+                "python_project_static_review_verification",
             }
             or type(receipt.get("adapter_version")) is not int
-            or receipt["adapter_version"] != 1
+            or receipt["adapter_version"] != expected_adapter_version
             or receipt.get("output_sha256") != output_sha256
             or not isinstance(receipt.get("output_ref"), str)
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", receipt["output_ref"])
@@ -2459,6 +2856,9 @@ class WorkflowSupervisor:
                         "ctf_dynamic_paths_verification",
                         "ctf_crypto_blessed_verification",
                         "ctf_router_web_firmware_verification",
+                        "ctf_tunnelmadness_verification",
+                        "ctf_static_artifact_verification",
+                        "python_project_static_review_verification",
                     }
                     or not isinstance(receipt["source_artifact_sha256"], str)
                     or not re.fullmatch(
@@ -2472,6 +2872,9 @@ class WorkflowSupervisor:
                     "ctf_dynamic_paths_verification",
                     "ctf_crypto_blessed_verification",
                     "ctf_router_web_firmware_verification",
+                    "ctf_tunnelmadness_verification",
+                    "ctf_static_artifact_verification",
+                    "python_project_static_review_verification",
                 }
                 and "source_artifact_sha256" not in receipt
             )
@@ -2517,6 +2920,10 @@ class WorkflowSupervisor:
             "ctf_crypto_blessed_session": (
                 "ctf-[0-9a-f]{32}",
                 "crypto_blessed",
+            ),
+            "ctf_tunnelmadness_session": (
+                "tm-[0-9a-f]{32}",
+                "tunnelmadness",
             ),
         }
         profile = (

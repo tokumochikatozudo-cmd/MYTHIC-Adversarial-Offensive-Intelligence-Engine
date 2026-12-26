@@ -27,6 +27,9 @@ def test_registry_is_consistent_and_every_class_has_registered_capabilities() ->
         "ctf_dynamic_paths_execution",
         "ctf_crypto_blessed_execution",
         "ctf_router_web_firmware_analysis",
+        "ctf_tunnelmadness_execution",
+        "ctf_static_artifact_review",
+        "python_project_static_review",
     }
     assert all(
         capability in CAPABILITIES
@@ -74,6 +77,32 @@ def test_catalog_distinguishes_implemented_adapters_from_contract_only_classes()
     assert classes["ctf_router_web_firmware_analysis"]["resource_limits"][
         "max_runtime_seconds"
     ] == 600
+    assert classes["python_project_static_review"]["implementation_status"] == (
+        "implemented_bounded_adapter"
+    )
+    assert classes["python_project_static_review"]["scope_kind"] == "python_local_sources"
+    assert classes["python_project_static_review"]["execution_mode"] == (
+        "existing_local_read_only_adapter"
+    )
+    assert classes["python_project_static_review"]["resource_limits"][
+        "max_input_bytes"
+    ] == 64 * 1024 * 1024
+    assert classes["ctf_tunnelmadness_execution"]["implementation_status"] == (
+        "implemented_bounded_adapter"
+    )
+    assert classes["ctf_tunnelmadness_execution"]["scope_kind"] == (
+        "operator_spawned_ctf_instance"
+    )
+    assert classes["ctf_tunnelmadness_execution"]["validation_status"] == (
+        "unit_and_regression_tested_no_live_target_validation"
+    )
+    assert classes["ctf_static_artifact_review"]["implementation_status"] == (
+        "implemented_bounded_adapter"
+    )
+    assert classes["ctf_static_artifact_review"]["scope_kind"] == "ctf_local_artifacts"
+    assert classes["ctf_static_artifact_review"]["resource_limits"][
+        "max_artifacts"
+    ] == 64
     assert classes["ctf_artifact_analysis"]["input_schema"][0] == {
         "name": "challenge_id",
         "type": "identifier",

@@ -23,7 +23,7 @@ from .completion_verifier import (
     persist_verification_report,
     verify_service_inventory_completion,
 )
-from .execution_telemetry import record_boundary_event, telemetry_context
+from .execution_telemetry import TelemetryLedger, record_boundary_event, telemetry_context
 from .task_registry import TASK_CLASSES
 from .unified_orchestrator import (
     OrchestrationError,
@@ -711,6 +711,7 @@ def verify_dispatch_completion(
     client: ArtexClient | None = None,
     supervisor: WorkflowSupervisor | None = None,
     report_store_root: str | None = None,
+    telemetry_ledger: TelemetryLedger | None = None,
 ) -> dict[str, Any]:
     """Read ARTEX task evidence and independently verify final deliverables.
 
@@ -795,7 +796,7 @@ def verify_dispatch_completion(
         report_path = persist_verification_report(report, store_root=report_store_root)
         record_boundary_event(
             boundary="completion_verifier",
-            provider="MYTHIC" if client is None else "injected-client",
+            provider="MYTHIC",
             operation="service_inventory_completion",
             outcome="success",
             duration_ms=round((time.monotonic() - verification_started) * 1000),
@@ -810,7 +811,18 @@ def verify_dispatch_completion(
                 "task_id": str(artex["task_id"]),
                 "task_class_id": "service_inventory",
             },
+            ledger=telemetry_ledger,
         )
+        if report.get("status") == "completed_verified":
+            store.record_completion_verification(workflow_id, report)
+            store.record_component_handoff(
+                workflow_id,
+                "completion_verifier",
+                "evidence_ledger",
+                artifact_sha256=report["report_sha256"],
+                artifact_kind="verified_completion_report",
+                trust_state="independently_verified",
+            )
         return {**report, "report_path": str(report_path)}
     except (
         OrchestrationError,
@@ -823,7 +835,7 @@ def verify_dispatch_completion(
     ) as exc:
         record_boundary_event(
             boundary="completion_verifier",
-            provider="MYTHIC" if client is None else "injected-client",
+            provider="MYTHIC",
             operation="service_inventory_completion",
             outcome="error",
             duration_ms=round((time.monotonic() - verification_started) * 1000),
@@ -832,6 +844,7 @@ def verify_dispatch_completion(
                 "plan_id": binding["plan_id"],
                 "task_class_id": "service_inventory",
             },
+            ledger=telemetry_ledger,
         )
         if isinstance(exc, WorkflowDispatchError):
             raise
